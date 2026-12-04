@@ -1,0 +1,74 @@
+{
+ "phi4-mini": {
+  "n": 50,
+  "errors": 0,
+  "facts_kept": 0.88,
+  "meaning_cos": 0.968,
+  "judge_meaning": 4.74,
+  "judge_clarity": 4.9,
+  "judge_grammar": 5.0,
+  "added_facts": 0.06,
+  "changed_words_medium": 0.161,
+  "changed_words_light": 0.021,
+  "by_group": {
+   "ai_2023": 0.986,
+   "ai_2026": 0.951,
+   "human": 0.996,
+   "nonnative": 0.913
+  }
+ },
+ "qwen2.5:3b": {
+  "n": 50,
+  "errors": 0,
+  "facts_kept": 0.96,
+  "meaning_cos": 0.966,
+  "judge_meaning": 4.9,
+  "judge_clarity": 4.96,
+  "judge_grammar": 5.0,
+  "added_facts": 0.04,
+  "changed_words_medium": 0.249,
+  "changed_words_light": 0.031,
+  "by_group": {
+   "ai_2023": 0.977,
+   "ai_2026": 0.966,
+   "human": 0.989,
+   "nonnative": 0.909
+  }
+ },
+ "qwen3.5:2b": {
+  "n": 50,
+  "errors": 0,
+  "facts_kept": 0.98,
+  "meaning_cos": 0.971,
+  "judge_meaning": 4.9,
+  "judge_clarity": 4.92,
+  "judge_grammar": 4.92,
+  "added_facts": 0.04,
+  "changed_words_medium": 0.237,
+  "changed_words_light": 0.057,
+  "by_group": {
+   "ai_2023": 0.986,
+   "ai_2026": 0.962,
+   "human": 0.987,
+   "nonnative": 0.933
+  }
+ },
+ "qwen3.5:4b": {
+  "n": 50,
+  "errors": 0,
+  "facts_kept": 0.96,
+  "meaning_cos": 0.974,
+  "judge_meaning": 4.96,
+  "judge_clarity": 5.0,
+  "judge_grammar": 5.0,
+  "added_facts": 0.0,
+  "changed_words_medium": 0.202,
+  "changed_words_light": 0.039,
+  "by_group": {
+   "ai_2023": 0.986,
+   "ai_2026": 0.986,
+   "human": 0.988,
+   "nonnative": 0.922
+  }
+ }
+}

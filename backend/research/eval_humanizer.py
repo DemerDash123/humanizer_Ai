@@ -205,7 +205,17 @@ def cpu(models: list[str], out: Path, ollama="http://localhost:11434", n=3, thre
                 options=dict(num_gpu=0, num_thread=threads, temperature=0.4, num_ctx=4096)), timeout=900).json()
             toks += r.get("eval_count", 0)
             secs += r.get("eval_duration", 0) / 1e9
-        sp[m] = dict(cpu_tok_s=round(toks / max(secs, 1e-9), 2), threads=threads)
+        ram = None
+        try:      # memory the loaded model takes (weights + 4K context), as Ollama reports it
+            ps = httpx.get(f"{ollama}/api/ps", timeout=10).json().get("models", [])
+            ram = next((round(x["size"] / 1e9, 2) for x in ps if x.get("name") in (m, f"{m}:latest")), None)
+        except Exception:  # noqa: BLE001
+            pass
+        sp[m] = dict(cpu_tok_s=round(toks / max(secs, 1e-9), 2), threads=threads, ram_gb=ram)
+        try:      # unload before the next model, so only one sits in memory
+            httpx.post(f"{ollama}/api/generate", json=dict(model=m, keep_alive=0), timeout=60)
+        except Exception:  # noqa: BLE001
+            pass
         print(m, sp[m], flush=True)
     (out / "humanizer_cpu.json").write_text(json.dumps(sp, indent=1))
 

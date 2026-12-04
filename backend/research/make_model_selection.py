@@ -135,13 +135,14 @@ if H:
           "*Facts kept* = TextLens's checker found every number, citation, acronym and name and nothing new. *Meaning* = "
           "embedding similarity original↔rewrite (all-mpnet-base-v2). Judge scores (1–5) come from Gemma 4 12B, which is "
           "not a candidate, shown original and rewrite without the model name. *CPU speed* = Ollama on 2 CPU threads, no GPU.", "",
-          "| Model | Facts kept | Meaning (cosine) | Judge: meaning | Judge: clarity | Judge: grammar | Added claims | Words changed (medium / light) | CPU speed | Errors |",
-          "|---|---|---|---|---|---|---|---|---|---|"]
+          "| Model | Facts kept | Meaning (cosine) | Judge: meaning | Judge: clarity | Judge: grammar | Added claims | Words changed (medium / light) | CPU speed | Memory (4K context) | Errors |",
+          "|---|---|---|---|---|---|---|---|---|---|---|"]
     for m, r in H.items():
         cpu = (HC.get(m) or {}).get("cpu_tok_s")
+        ram = (HC.get(m) or {}).get("ram_gb")
         L.append(f"| {m} | {pct(r['facts_kept'])} | {num(r['meaning_cos'])} | {num(r['judge_meaning'], 2)} | {num(r['judge_clarity'], 2)} | "
                  f"{num(r['judge_grammar'], 2)} | {pct(r['added_facts'])} | {pct(r['changed_words_medium'])} / {pct(r['changed_words_light'])} | "
-                 f"{'—' if cpu is None else f'{cpu} tokens/s'} | {r['errors']}/{r['n']} |")
+                 f"{'—' if cpu is None else f'{cpu} tokens/s'} | {'—' if ram is None else f'{ram} GB'} | {r['errors']}/{r['n']} |")
     L.append("")
 if NOTES.exists() and "<!-- TABLES -->" in NOTES.read_text(encoding="utf-8"):
     L.append(NOTES.read_text(encoding="utf-8").split("<!-- TABLES -->")[1].strip())
