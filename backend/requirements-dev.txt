@@ -1,0 +1,3 @@
+-r requirements.txt
+pytest==9.2.0
+datasketch==2.0.0   # near-duplicate detection when rebuilding the dataset

@@ -1,0 +1,201 @@
+# TextLens: AI-writing detection and humanization
+
+TextLens is a self-hosted web app that:
+
+* analyses documents (PDF, Word .docx/.doc, RTF, ODT, TXT/Markdown, scanned PDFs and images via OCR, or pasted text) for **AI-generated-text indicators** at document, paragraph and sentence level;
+* shows the **complete original document** with suspicious passages highlighted (yellow = elevated AI indicators, orange = uncertain), with explanations for each flag;
+* exports **annotated PDF and Word copies** (highlights + comments + a summary page) without changing the original wording;
+* includes a **Humanizer** that improves clarity and flow with a language model of your choice, verifies that numbers, citations and key terms survived, and lets you accept or reject every change in a side-by-side view;
+* keeps **history** of documents, analyses and revisions, with rename, download and delete.
+
+> **Read this first.** AI-text detection is uncertain. Scores are statistical indicators measured on public benchmark data, **not proof of authorship**. Measured accuracy is much lower on text from AI models and domains not seen in training, on paraphrased text, and on short passages. See [docs/EVALUATION.md](docs/EVALUATION.md). The Humanizer is a writing-quality tool; it does not promise, and is not designed, to evade detectors.
+
+![Analysis view](docs/screenshots/analysis.png)
+
+## Contents
+1. [Architecture](#architecture)
+2. [Installation](#installation)
+3. [Running](#running)
+4. [Humanizer providers](#humanizer-providers)
+5. [Configuration](#configuration)
+6. [Testing](#testing)
+7. [Re-training and evaluating the detector](#re-training-and-evaluating-the-detector)
+8. [Features](#features)
+9. [Known limitations](#known-limitations)
+10. [Troubleshooting](#troubleshooting)
+
+## Architecture
+
+```
+frontend/  React 19 + TypeScript + Vite + Tailwind 4 (SPA, served by the backend in production)
+backend/
+  app/main.py            FastAPI app, security headers, access log (no bodies), SPA hosting
+  app/api.py             REST API (auth, documents, analyses, exports, humanizer, history, privacy)
+  app/security.py        argon2 passwords, server-side sessions (HttpOnly cookie), CSRF, rate limits
+  app/db.py              SQLAlchemy models (SQLite by default; any SQLAlchemy URL works)
+  app/storage.py         Fernet-encrypted file storage (originals, extracted text, results, revisions)
+  app/jobs.py            background job pool; resumes interrupted analyses after a restart
+  app/services/
+    extraction.py        validation (magic bytes, size, zip-bomb, encrypted PDF), PDF/DOCX/TXT extraction
+                         with structure (headings, lists, tables, footnotes), LibreOffice conversion
+                         (.doc/.rtf/.odt), Tesseract OCR for scanned pages and images, char->layout maps
+    annotate.py          highlights on a COPY of the original PDF/DOCX at exact character ranges,
+                         Word comments, summary page, page rendering for the in-app page view
+  app/detection/
+    text_utils.py        normalisation, paragraph/sentence segmentation with offsets
+    features.py          stylometric / burstiness / function-word / lexical-pattern features
+    ngram_lm.py          compact human-vs-AI n-gram language models (perplexity-style signal)
+    model.py             DetectorModel: n-gram LR + stylometric GBDT + LM ratios -> stacker
+    engine.py            segmentation into paragraph units and sentence windows, batched scoring,
+                         length-aware thresholds, verdicts (likely AI / mixed / uncertain / likely human /
+                         insufficient text / unsupported language), explanations
+    artifacts/detector.joblib   trained model (45 MB)
+  app/humanizer/
+    providers.py         provider abstraction: Ollama / OpenAI-compatible / OpenAI / Anthropic
+    engine.py            prompts per style & intensity, chunking, protected-token verification + retry,
+                         word-level diffs
+  research/              dataset builder, training, calibration, tuning, evaluation, report generator
+  tests/                 pytest suite + fixture documents
+docs/                    EVALUATION.md, MODEL_SELECTION.md, screenshots
+```
+
+Detection pipeline: extract blocks → merge short blocks into ≥40-word paragraph units → score every unit, a ≥40-word window around every sentence, and ≤600-word chunks for the document score (one batched model call) → blend sentence and paragraph evidence → apply length-specific thresholds fit on validation data → aggregate into a verdict, word shares and explanations.
+
+## Installation
+
+Requirements: **Python 3.12 or 3.13** (tested on 3.13), **Node.js 20+** (tested on 22), and optionally:
+
+| Tool | Needed for | Install |
+|---|---|---|
+| Tesseract OCR | scanned PDFs and images | Ubuntu: `sudo apt install tesseract-ocr` · macOS: `brew install tesseract` · Windows: [UB Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki), then set `TEXTLENS_TESSERACT_CMD` if it is not on PATH |
+| LibreOffice | .doc/.rtf/.odt input; annotated **PDF** export of Word documents | [libreoffice.org](https://www.libreoffice.org/download/) · set `TEXTLENS_SOFFICE_PATH` on Windows if needed |
+| Ollama (or another LLM) | Humanizer | [ollama.com](https://ollama.com), then `ollama pull llama3.1:8b` |
+
+Without LibreOffice, Word-document PDF exports fall back to a re-rendered (less faithful) PDF and .doc/.rtf/.odt uploads are refused with an explanation. Without Tesseract, scanned pages are skipped with a warning.
+
+Linux / macOS:
+```bash
+cd textlens
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
+cd frontend && npm ci && npm run build && cd ..
+cp .env.example .env      # then edit if needed
+```
+
+Windows (PowerShell):
+```powershell
+cd textlens
+python -m venv .venv
+.\.venv\Scripts\pip install -r backend\requirements.txt
+cd frontend; npm ci; npm run build; cd ..
+copy .env.example .env
+```
+
+The trained detector is included (`backend/app/detection/artifacts/detector.joblib`); no model download is needed.
+
+## Running
+
+```bash
+./run.sh            # Linux/macOS
+.\run.ps1           # Windows
+```
+Open http://127.0.0.1:8000, create an account, and start with **AI Detector**. Data is stored in `backend/var/` (database, encrypted files, generated secrets). **Back up `backend/var/.storage_key`** (or set `TEXTLENS_STORAGE_ENCRYPTION_KEY`): without it, stored documents cannot be decrypted.
+
+Development mode with hot reload:
+```bash
+cd backend && ../.venv/bin/uvicorn app.main:app --reload --port 8000
+cd frontend && npm run dev      # http://localhost:5173 (proxies /api to :8000)
+```
+API docs: http://127.0.0.1:8000/api/docs (disabled when `TEXTLENS_ENV=production`).
+
+For a server deployment, put it behind HTTPS (nginx/Caddy), set `TEXTLENS_COOKIE_SECURE=true`, `TEXTLENS_ENV=production`, explicit `TEXTLENS_SECRET_KEY` / `TEXTLENS_STORAGE_ENCRYPTION_KEY`, and consider `TEXTLENS_ALLOW_REGISTRATION=false` after creating accounts. Rate limits are per process and in memory; use one worker process or put a shared limiter in front.
+
+## Humanizer providers
+
+Set in `.env` (see `.env.example`):
+
+| Provider | Privacy | Setup |
+|---|---|---|
+| `ollama` (default) | Local, text stays on your machine | Install Ollama, `ollama pull llama3.1:8b`, keep Ollama running. Larger models give better rewrites. |
+| `openai_compatible` | Depends on server | `TEXTLENS_HUMANIZER_BASE_URL=http://localhost:1234/v1` (LM Studio, vLLM, llama.cpp server…) or a hosted endpoint plus `TEXTLENS_HUMANIZER_API_KEY` |
+| `openai` | Cloud | `TEXTLENS_HUMANIZER_MODEL`, `TEXTLENS_HUMANIZER_API_KEY` |
+| `anthropic` | Cloud | `TEXTLENS_HUMANIZER_MODEL=claude-opus-5-5`; key from `ANTHROPIC_API_KEY`, `ant auth login`, or `TEXTLENS_HUMANIZER_API_KEY` |
+| `disabled` | — | Humanizer UI shows setup instructions |
+
+Keys are read only from the environment, never logged, never returned to the browser. **Settings** shows whether the provider is configured and reachable.
+
+## Configuration
+All settings are environment variables prefixed `TEXTLENS_` (or lines in `.env`); see `.env.example` for the full list with defaults: limits (file size 25 MB, 400 pages, 120k words, 10 files per upload), OCR DPI, rate limits, worker count, database URL, cookie security.
+
+## Testing
+
+```bash
+cd backend && ../.venv/bin/python -m pytest -q          # 52 tests: extraction, OCR, detection, API, exports,
+                                                        # humanizer (stub providers), auth, CSRF, rate limits,
+                                                        # isolation between users, encryption at rest,
+                                                        # deletion, restart recovery
+cd frontend && npx playwright test                       # end-to-end in Chrome: full workflow, downloads,
+                                                        # humanizer review, history, dark mode, mobile layout
+```
+Playwright uses the system Chrome (`channel: chrome`); set `PW_CHANNEL=chromium` after `npx playwright install chromium` to use the bundled browser. The E2E run starts its own backend with a throwaway data directory and a stub LLM (`backend/tests/stub_llm.py`) that only exists for tests.
+
+Test fixtures in `backend/tests/fixtures/` are generated by `make_fixtures.py` from Ghostbuster test-split essays (CC BY 3.0).
+
+## Re-training and evaluating the detector
+
+```bash
+.venv/bin/pip install -r backend/requirements-dev.txt
+# clone the public datasets next to the repo (or set DATA_ROOT):
+git clone --depth 1 https://github.com/mbzuai-nlp/M4 ../mbzuai-nlp/M4
+git clone --depth 1 https://github.com/vivek3141/ghostbuster-data ../vivek3141/ghostbuster-data
+git clone --depth 1 https://github.com/Weixin-Liang/ChatGPT-Detector-Bias ../weixin-liang/chatgpt-detector-bias
+cd backend/research
+DATA_ROOT=$(realpath ../../..) python build_dataset.py     # leak-free splits -> data/corpus.jsonl
+PYTHONPATH=.. python train.py                               # ~10 min on 4 CPUs
+PYTHONPATH=.. python feature_reference.py && PYTHONPATH=.. python calibrate.py
+PYTHONPATH=.. python tune_sentence.py                       # optional: sentence blend on validation
+PYTHONPATH=.. python evaluate.py && python make_report.py   # ~15 min -> docs/EVALUATION.md
+```
+Uploaded user documents are **never** used for training.
+
+## Features
+
+Implemented and tested:
+* Upload (drag-and-drop, multiple files) of PDF, DOCX, DOC, RTF, ODT, TXT, MD, PNG/JPG/TIFF/BMP/WEBP; paste/write text.
+* OCR for scanned PDF pages and images, with confidence warnings.
+* Structure-aware extraction: headings, paragraphs, lists, tables, footnotes/endnotes (DOCX), repeated headers/footers and page numbers excluded (PDF).
+* Clear errors for corrupted, empty, binary, renamed, password-protected, oversized and zip-bomb files.
+* Detection at document, paragraph and sentence level; verdicts *likely AI / mixed / uncertain / likely human / insufficient text / unsupported language*; AI-indicator score; word shares; counts; reliability level; explanations (stylometric signals vs. typical values, wording that leaned AI or human in training data).
+* Interactive viewer: full document with yellow/orange highlights, previous/next navigation, click for details, zoom, page view of the real layout, paragraph list.
+* Annotated downloads: PDF (highlight annotations with notes on a copy of the original PDF; DOCX via LibreOffice) and Word (highlights + comments, original styles and tables preserved), optional summary page, JSON report.
+* Humanizer: 6 styles × 3 intensities, keep-terms, extra preferences, whole document or selected passages, sent directly from flagged passages; verification of protected content with automatic retry; side-by-side diff with per-change accept/reject, per-paragraph accept/reject, manual editing, restore original, rewrite selection again; export DOCX (keeps original Word formatting for Word inputs), PDF, TXT; re-analyse the revision.
+* Originals and every revision stored separately; the original file is never modified.
+* History with search, rename, download original, delete (documents, analyses, revisions); dashboard statistics.
+* Accounts, argon2 hashing, HttpOnly SameSite cookies, CSRF tokens, per-user isolation, rate limits, security headers/CSP, encrypted storage, delete-all-data and delete-account, content-free logging, job recovery after restart.
+* Responsive layout, dark/light theme, keyboard-accessible highlights, ARIA labels, reduced-motion support.
+
+## Known limitations
+
+* **Detector generalisation** (measured, see EVALUATION.md): strong on generators and domains in the training data, weak on unseen generators (e.g. BLOOMz, Dolly) and unseen domains (creative writing). Current frontier chatbots are not represented in the public datasets used, so real-world recall on them is unknown.
+* **False positives** concentrate in short, formulaic academic prose (e.g. human CS224N abstracts).
+* **English only.**
+* **No neural language model** in the detector: transformer detectors could not be downloaded or evaluated in the build environment (Hugging Face blocked). The architecture allows adding one; see MODEL_SELECTION.md.
+* **Humanizer quality was not measured with a real LLM** (none was available during the build). The pipeline was tested with stub providers. Output quality depends on the model you configure.
+* PDF inputs cannot be re-written in place; Humanizer exports for PDFs are new DOCX/PDF/TXT files. Annotated PDF highlighting depends on the PDF's text layer (OCR pages use OCR word boxes).
+* DOCX headers/footers and Word comments are not analysed. Footnotes and endnotes are analysed and highlighted in the annotated DOCX.
+* Rate limits and the job queue are in-process (single server process).
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `detector model could not be loaded` in the log | `backend/app/detection/artifacts/detector.joblib` missing or scikit-learn version differs from `requirements.txt`; reinstall pinned requirements or retrain. |
+| "Converting .doc files requires LibreOffice" | Install LibreOffice; on Windows set `TEXTLENS_SOFFICE_PATH`. |
+| "OCR is not available (Tesseract is not installed)" | Install Tesseract; on Windows set `TEXTLENS_TESSERACT_CMD`. |
+| Humanizer: "Could not connect to the ollama server" | Start Ollama (`ollama serve`) and pull the model in `TEXTLENS_HUMANIZER_MODEL`. |
+| Humanizer: "Model … was not found" | `ollama pull <model>` or fix `TEXTLENS_HUMANIZER_MODEL`. |
+| Humanizer is very slow | Use a smaller/faster model, a GPU, or the *Light* intensity; long documents are rewritten in ~350-word chunks. |
+| "Invalid or missing CSRF token" | Reload the page (session changed), or sign in again. |
+| Blank page at :8000 | Build the frontend: `cd frontend && npm run build`. |
+| Stored files unreadable after moving the app | Copy `backend/var/.storage_key` (or set `TEXTLENS_STORAGE_ENCRYPTION_KEY`) together with the data. |
+| "Too many requests" | Wait for the indicated seconds or raise the `TEXTLENS_RATE_*` limits. |
