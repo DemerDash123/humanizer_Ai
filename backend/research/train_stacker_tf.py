@@ -17,6 +17,7 @@ ONNX model, tokenizer and detector.json into app/detection/artifacts/transformer
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import shutil
@@ -33,6 +34,11 @@ import neural_research
 from common import DATA, length_bucket, load_corpus, sample_spans
 from app.detection import transformer as tfm
 from app.detection.model import ARTIFACT_DIR, DetectorModel
+
+
+def in_ft_val_group(g: str, frac=0.1) -> bool:
+    """Same rule as finetune_neural.in_val_group: questions the fine-tuned model never trained on."""
+    return int(hashlib.sha1(("ftval:" + g).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF < frac
 
 
 def spans(docs, rng):
@@ -55,6 +61,8 @@ def main():
     ap.add_argument("--modern-weight", type=float, default=1.0, help="sample weight of 2026-chatbot spans")
     ap.add_argument("--version", default="2.0.0")
     ap.add_argument("--force-neural", action="store_true", help="use classic+neural even if it does not win (tests)")
+    ap.add_argument("--modern-subset", choices=("ftval", "all"), default="ftval",
+                    help="ftval: only 2026-chatbot questions held out from fine-tuning (no train/score leak)")
     a = ap.parse_args()
     t0 = time.time()
     tf_dir = Path(a.tf_dir)
@@ -67,6 +75,8 @@ def main():
     corpus = load_corpus()
     val = [r for r in corpus if r["split"] == "val"]
     modern = [json.loads(l) for l in open(DATA / "modern_train.jsonl", encoding="utf-8")]
+    if a.modern_subset == "ftval":
+        modern = [r for r in modern if in_ft_val_group(r["group"])]
     for r in modern:
         r["src"] = "modern"
     S = spans(val, rng) + spans(modern, rng)
