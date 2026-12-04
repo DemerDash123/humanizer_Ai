@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Phase 2 on Colab: combine the chosen neural model with the classic ensemble, evaluate, build the installer.
+#   bash backend/research/colab_phase2.sh <model name>        (after colab_setup.sh and bench_speed.py)
+set -euo pipefail
+MODEL="${1:?usage: colab_phase2.sh <model name from bench_transformers.CANDIDATES>}"
+REPO=/content/tl
+B=$REPO/backend
+TF=/content/bench/onnx/$MODEL
+OUT=/content/out
+mkdir -p "$OUT"
+cd "$REPO" && git pull -q
+[ -f "$TF/model.onnx" ] || { echo "no int8 model in $TF: run bench_speed.py for $MODEL first"; exit 1; }
+
+# TextLens's pinned packages + Colab's GPU torch/transformers/onnxruntime-gpu/tokenizers
+if ! /content/tlgpu/bin/python -c "import sklearn, torch, tokenizers, onnxruntime, fastapi" 2>/dev/null; then
+  rm -rf /content/tlgpu
+  uv venv -q --system-site-packages /content/tlgpu
+  grep -v -E '^(onnxruntime|tokenizers)' "$B/requirements.txt" > /tmp/req_gpu.txt
+  uv pip install -q --python /content/tlgpu/bin/python -r /tmp/req_gpu.txt datasketch
+fi
+PY=/content/tlgpu/bin/python
+cd "$B"
+python research/modern_sets.py
+BACKEND=torch
+case "$MODEL" in ettin_*) BACKEND=ortgpu ;; esac
+
+echo "== 1. train the combined stacker ($MODEL, $BACKEND)"
+git checkout -q -- app/detection/artifacts/detector.joblib      # always start from the classic 1.x model
+TEXTLENS_RESEARCH_NEURAL="$BACKEND:$TF" $PY research/train_stacker_tf.py --tf-dir "$TF"
+
+echo "== 2. parity: GPU research backend vs the shipped int8 model on the CPU"
+$PY - <<PYEOF
+import json, random, sys
+sys.path.insert(0, "research")
+import neural_research
+from common import load_corpus, truncate_words
+rng = random.Random(1)
+docs = [r for r in load_corpus() if r["split"] == "test"]
+rng.shuffle(docs)
+texts = [truncate_words(r["text"], 300) for r in docs[:300]]
+res = neural_research.parity("$TF", texts, "$BACKEND")
+print("parity", json.dumps(res))
+json.dump(res, open("research/results/parity.json", "w"))
+PYEOF
+
+echo "== 3. full evaluation (same code path as the app)"
+DATA_ROOT=/content/src TEXTLENS_RESEARCH_NEURAL="$BACKEND:$B/app/detection/artifacts/transformer" $PY research/evaluate.py 2>&1 | grep -v -i warn
+$PY research/make_report.py
+
+echo "== 4. analysis time with the shipped int8 model on 2 CPU threads"
+$PY - <<'PYEOF'
+import json, time, random, sys
+sys.path.insert(0, "research")
+from app.config import settings
+settings.neural_threads = 2
+from app.detection import transformer as tfm
+tfm.reset_for_tests(None, tried=False)
+from app.detection.engine import analyze_blocks, get_model
+from app.services.extraction import blocks_from_plain
+from app.detection.engine import Block
+from common import load_corpus
+docs = [r for r in load_corpus() if r["split"] == "test" and len(r["text"].split()) > 350]
+random.Random(2).shuffle(docs)
+text = "\n\n".join(r["text"] for r in docs[:4])
+words = len(text.split())
+blocks = [Block(id=b.id, text=b.text, kind=b.kind) for b in blocks_from_plain(text)]
+m = get_model(); assert m.neural_active(), tfm.status()
+analyze_blocks(blocks[:3], explain=False)
+t = time.time(); r = analyze_blocks(blocks, explain=True); dt = time.time() - t
+out = dict(words=words, seconds=round(dt, 1), verdict=r["verdict"], threads=2)
+print("cpu_timing", json.dumps(out)); json.dump(out, open("research/results/cpu_timing.json", "w"))
+PYEOF
+
+echo "== 5. installer"
+command -v makensis >/dev/null || (apt-get -qq update && apt-get -qq install -y nsis) >/dev/null
+cd "$REPO"
+PIP="python -m pip" bash installer/build_installer.sh
+cp installer/build/TextLens-Setup-*.exe "$OUT/"
+tar czf "$OUT/textlens-model-2.0.tgz" -C "$B" app/detection/artifacts research/results
+cp docs/EVALUATION.md "$OUT/"
+ls -la "$OUT"
+echo PHASE2_DONE
