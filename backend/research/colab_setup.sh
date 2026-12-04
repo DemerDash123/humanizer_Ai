@@ -14,7 +14,8 @@ pip install -q onnx onnxruntime-gpu tokenizers psutil datasketch "huggingface_hu
 
 # Separate environment with TextLens's exact pinned versions, for the current model and the dataset build
 # (Colab's Python has no ensurepip, so use uv to make the environment)
-if [ ! -x /content/tlenv/bin/python ]; then
+if ! /content/tlenv/bin/python -c "import sklearn, datasketch, fastapi" 2>/dev/null; then
+  rm -rf /content/tlenv   # remove a half-made environment from an earlier failed attempt
   pip install -q uv
   uv venv -q /content/tlenv
   uv pip install -q --python /content/tlenv/bin/python -r "$REPO/backend/requirements.txt" datasketch
