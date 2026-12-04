@@ -49,6 +49,35 @@ PROTECT_PATTERNS = [
 ]
 
 
+_NAME_STOP = {"I", "A", "An", "The", "This", "That", "These", "Those", "It", "We", "He", "She", "They", "You", "My",
+              "Our", "Their", "His", "Her", "Its", "In", "On", "At", "For", "And", "But", "Or", "If", "As", "To", "Of",
+              "Mr", "Mrs", "Ms", "Dr", "Prof"}
+_CAP_WORD = re.compile(r"\b[A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)?\b")
+
+
+def _names(text: str) -> list[str]:
+    """Capitalized words not at the start of a sentence, joined into multi-word names (e.g. 'South London')."""
+    out, cur, last_end = [], [], -1
+    for m in _CAP_WORD.finditer(text):
+        before = text[:m.start()].rstrip()
+        sentence_start = not before or before[-1] in ".!?:\n\"'“”‘’(" or re.search(r"[.!?][\"')’”]?$", before)
+        w = m.group(0)
+        if sentence_start or w in _NAME_STOP:
+            if cur:
+                out.append(" ".join(cur)); cur = []
+            continue
+        if cur and text[last_end:m.start()].strip() == "":
+            cur.append(w)
+        else:
+            if cur:
+                out.append(" ".join(cur))
+            cur = [w]
+        last_end = m.end()
+    if cur:
+        out.append(" ".join(cur))
+    return out
+
+
 def protected_items(text: str, keep_terms: list[str] | None = None) -> list[tuple[str, str]]:
     items = []
     seen = set()
@@ -59,6 +88,9 @@ def protected_items(text: str, keep_terms: list[str] | None = None) -> list[tupl
                 continue  # small counts are often legitimately reworded ("two" vs "2")
             if v and v not in seen:
                 seen.add(v); items.append((kind, v))
+    for n in _names(text):
+        if n not in seen and not any(n in v for _, v in items):
+            seen.add(n); items.append(("name", n))
     for t in keep_terms or []:
         t = t.strip()
         if t and t not in seen and t in text:

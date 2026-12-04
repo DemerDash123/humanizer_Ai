@@ -57,17 +57,25 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
 <body><div class="c"><div class="s"></div><h1>TextLens</h1><p id="m">Starting, please wait...</p></div></body></html>"""
 
 
-def healthy() -> bool:
+def healthy(url: str | None = None) -> bool:
+    """True if a TextLens server answers at url (not just any program on that port)."""
     try:
-        with urllib.request.urlopen(URL + "/api/health", timeout=2) as r:
-            return r.status == 200 and b"ok" in r.read()
+        with urllib.request.urlopen((url or URL) + "/api/health", timeout=2) as r:
+            body = r.read()
+            return r.status == 200 and b'"detector"' in body and b'"status"' in body
     except Exception:
         return False
 
 
-def port_busy() -> bool:
+def port_busy(port: int) -> bool:
     with socket.socket() as s:
-        return s.connect_ex((HOST, PORT)) == 0
+        return s.connect_ex((HOST, port)) == 0
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind((HOST, 0))
+        return s.getsockname()[1]
 
 
 def show_error(window, msg: str) -> None:
@@ -98,24 +106,21 @@ def pick_ollama_model() -> None:
 
 
 def main() -> None:
+    global URL
     server = None
-    if not healthy():
-        if port_busy():
-            server = "busy"
-        else:
-            import uvicorn
-            pick_ollama_model()
-            from app.main import app
-            server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_config=None, access_log=False))
-            threading.Thread(target=server.run, daemon=True).start()
+    if not healthy():                      # no TextLens running yet: start one
+        port = PORT if not port_busy(PORT) else free_port()   # another program uses 8000 -> any free port
+        URL = f"http://{HOST}:{port}"
+        import uvicorn
+        pick_ollama_model()
+        from app.main import app
+        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_config=None, access_log=False))
+        threading.Thread(target=server.run, daemon=True).start()
 
     window = webview.create_window("TextLens", html=LOADING, width=1320, height=880, min_size=(900, 620),
                                    background_color="#0f172a", text_select=True, zoomable=True)
 
     def wait_then_load():
-        if server == "busy":
-            show_error(window, "Port 8000 is used by another program. Close it (or an open TextLens server window) and start TextLens again.")
-            return
         for _ in range(240):  # up to 2 minutes for the first start
             if healthy():
                 window.load_url(URL)
@@ -128,7 +133,7 @@ def main() -> None:
     icon = ROOT / "scripts" / "windows" / "textlens.ico"
     webview.start(wait_then_load, icon=str(icon), private_mode=False,
                   storage_path=str(LOG_DIR / "webview"))
-    if server not in (None, "busy"):
+    if server is not None:
         server.should_exit = True
         time.sleep(1)
 

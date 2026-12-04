@@ -72,3 +72,15 @@ def test_groq_retries_after_rate_limit(monkeypatch):
     p = providers.OpenAICompatibleProvider("groq", providers.GROQ_URL, "openai/gpt-oss-120b", "k" * 20,
                                            local=False, retries_429=2)
     assert p.complete("s", "u") == "ok"
+
+
+def test_names_are_protected():
+    from app.humanizer.engine import protected_items, verify
+    t = ("The first meeting was at a shop in Clapham, South London, run by Fred Melville. "
+         "However, staff at Sultan Qaboos University disagreed.")
+    names = [v for k, v in protected_items(t) if k == "name"]
+    assert {"Clapham", "South London", "Fred Melville", "Sultan Qaboos University"} <= set(names)
+    assert "However" not in names and "The" not in names
+    chk = verify(t, t.replace("Fred Melville", "a collector"))
+    assert not chk["ok"] and chk["missing"] == ["Fred Melville"]
+    assert verify(t, t.replace("However, staff", "Staff"))["ok"]
