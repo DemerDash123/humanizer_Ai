@@ -119,8 +119,8 @@ class TorchScorer:
 
                 def forward(self, input_ids, attention_mask=None):
                     h = self.model(input_ids, attention_mask=attention_mask)[0]
-                    m = attention_mask.unsqueeze(-1).float()
-                    pooled = (h * m).sum(1) / m.sum(1).clamp(min=1e-9)
+                    m = attention_mask.unsqueeze(-1).to(h.dtype)
+                    pooled = (h * m).sum(1) / m.sum(1).clamp(min=1e-4)
                     return self.classifier(pooled)
 
             self.model = DesklibAIDetectionModel.from_pretrained(hf_id)

@@ -21,4 +21,6 @@ pytesseract==0.3.13
 argon2-cffi==25.1.0
 cryptography==51.0.1
 httpx==0.29.0
+onnxruntime==1.32.0          # neural detector (int8 ONNX, CPU); optional at runtime
+tokenizers==0.23.3
 anthropic==2.17.0

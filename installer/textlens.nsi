@@ -6,7 +6,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.0.0"
+  !define VERSION "2.0.0"
 !endif
 !ifndef STAGE
   !define STAGE "stage"
@@ -63,7 +63,18 @@ FunctionEnd
 
 Section "TextLens" SecMain
   SetOutPath "$INSTDIR"
+  ; TextLens must be closed: its Python DLL is locked while it runs.
+  retry:
+  ClearErrors
+  IfFileExists "$INSTDIR\python\python312.dll" 0 notrunning
+  FileOpen $0 "$INSTDIR\python\python312.dll" a
+  IfErrors 0 +3
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "TextLens is still running.$\r$\nClose the TextLens window, then click Retry." IDRETRY retry
+    Abort
+  FileClose $0
+  notrunning:
   ; Replace program files from an older version (user data lives in %LOCALAPPDATA%\TextLens and is kept).
+  RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\app"
   File /r "${STAGE}\python"
   File /r "${STAGE}\app"

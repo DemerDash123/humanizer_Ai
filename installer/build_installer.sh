@@ -3,7 +3,7 @@
 # It bundles a full Windows Python 3.12 (NuGet "python" package) and Windows wheels for every dependency,
 # so the installed app works offline and installs nothing afterwards.
 set -euo pipefail
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-2.0.0}"
 PYVER="${PYVER:-3.12.10}"
 PIP="${PIP:-python3 -m pip}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,6 +29,14 @@ find "$SP" -name "__pycache__" -type d -prune -exec rm -rf {} +
 cd "$REPO"
 git archive HEAD backend/app frontend/dist desktop scripts/windows README.md docs .env.example | tar -x -C "$STAGE/app"
 cp backend/app/detection/artifacts/detector.joblib "$STAGE/app/backend/app/detection/artifacts/"   # in case of LFS
+# neural detector (int8 ONNX + tokenizer); optional: without it TextLens uses the classic ensemble
+if [ -f backend/app/detection/artifacts/transformer/model.onnx ]; then
+  mkdir -p "$STAGE/app/backend/app/detection/artifacts/transformer"
+  cp backend/app/detection/artifacts/transformer/{model.onnx,tokenizer.json,detector.json} \
+     "$STAGE/app/backend/app/detection/artifacts/transformer/"
+else
+  echo "WARNING: no neural detector in backend/app/detection/artifacts/transformer - classic ensemble only"
+fi
 touch "$STAGE/app/.installed-app"
 
 # 4. Installer
