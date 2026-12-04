@@ -136,8 +136,8 @@ class TorchScorer:
         else:
             cfg = AutoConfig.from_pretrained(hf_id)
             kw = {}
-            if getattr(cfg, "model_type", "") == "modernbert":
-                kw = dict(reference_compile=False)   # torch.compile recompiles per batch shape: very slow here
+            if getattr(cfg, "model_type", "") == "modernbert" and hasattr(cfg, "reference_compile"):
+                kw = dict(reference_compile=False)   # older transformers: torch.compile recompiles per batch shape
             self.model = AutoModelForSequenceClassification.from_pretrained(hf_id, **kw)
             n = self.model.config.num_labels
             id2l = {int(k): str(v).lower() for k, v in self.model.config.id2label.items()}

@@ -69,7 +69,7 @@ class Head(torch.nn.Module):
     def __init__(self, base: str, ai_index: int | None):
         super().__init__()
         cfg = AutoConfig.from_pretrained(base)
-        kw = dict(reference_compile=False) if getattr(cfg, "model_type", "") == "modernbert" else {}
+        kw = dict(reference_compile=False) if getattr(cfg, "model_type", "") == "modernbert" and hasattr(cfg, "reference_compile") else {}
         if getattr(cfg, "num_labels", 2) in (1, 2) and getattr(cfg, "architectures", None) and \
                 any("SequenceClassification" in a for a in cfg.architectures):
             self.m = AutoModelForSequenceClassification.from_pretrained(base, **kw)
