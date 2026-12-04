@@ -57,6 +57,19 @@ class Wrapper:
         return W().eval()
 
 
+def add_training_info(name, dest: Path) -> dict:
+    """For TextLens's own fine-tunes, record how the model was trained in detector.json (read by make_report.py)."""
+    cfg = json.loads((dest / "detector.json").read_text())
+    ft = Path(CANDIDATES[name][0]) / "textlens_finetune.json"
+    if ft.exists():
+        f = json.loads(ft.read_text())
+        cfg["source"] = f"{f['base']} (fine-tuned for TextLens)"
+        cfg["training"] = dict(base=f["base"], held_out=f.get("holdout", []),
+                               human_ml_abstracts=int((f.get("args") or {}).get("arxiv_human") or 0), best=f.get("best"))
+        (dest / "detector.json").write_text(json.dumps(cfg, indent=1))
+    return cfg
+
+
 def export_int8(name, dest: Path):
     import torch
     from onnxruntime.quantization import QuantType, quantize_dynamic
@@ -160,7 +173,9 @@ def main():
         d = out / "onnx" / name
         try:
             t0 = time.time()
-            cfg = export_int8(name, d) if not (d / "model.onnx").exists() else json.loads((d / "detector.json").read_text())
+            if not (d / "model.onnx").exists():
+                export_int8(name, d)
+            cfg = add_training_info(name, d)
             export_s = round(time.time() - t0, 1)
             r = OnnxRunner(d, a.threads)
             r.score([long_doc])  # warm-up

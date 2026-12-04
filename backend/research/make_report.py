@@ -28,12 +28,18 @@ NEU = R["meta"].get("neural") or {}
 RES = Path(__file__).parent / "results"
 par = json.loads((RES / "parity.json").read_text()) if (RES / "parity.json").exists() else None
 cpu = json.loads((RES / "cpu_timing.json").read_text()) if (RES / "cpu_timing.json").exists() else None
+_tfj = Path(__file__).resolve().parents[1] / "app" / "detection" / "artifacts" / "transformer" / "detector.json"
+TRAIN = (json.loads(_tfj.read_text()).get("training") or {}) if _tfj.exists() else {}
+n_abs = TRAIN.get("human_ml_abstracts") or 0
 if NEU.get("name"):
     L += ["## 0. What changed in version 2", "",
           f"The detector now combines the classic ensemble (n-gram, stylometric and language-model components) with a **neural "
           f"text classifier** (`{NEU.get('name')}`, a RoBERTa-base model fine-tuned for TextLens from "
           "[Fakespot's AI-text detector](https://huggingface.co/fakespot-ai/roberta-base-ai-text-detection-v1) on the TextLens "
-          "training split plus AI answers from seven 2026 chatbots). It runs on the CPU as an int8 ONNX model through ONNX Runtime; "
+          "training split plus AI answers from seven 2026 chatbots" +
+          (f", and {n_abs:,} human-written machine-learning abstracts from arXiv (2020 or earlier) so that an academic topic "
+           "on its own is not taken as a sign of AI" if n_abs else "") +
+          "). It runs on the CPU as an int8 ONNX model through ONNX Runtime; "
           "no graphics card or PyTorch is needed. A logistic stacker, fit on validation data, combines all components; if the neural "
           "model cannot load, TextLens falls back to the classic stacker and its own thresholds.", ""]
     rep = R["meta"].get("stacker_tf_report") or {}
