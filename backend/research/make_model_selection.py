@@ -37,6 +37,8 @@ DET_INFO = {
     "ft_all": ("TextLens fine-tune, all 2026 chatbots", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
     "ft2_all": ("TextLens fine-tune, all 2026 chatbots + 8,000 human ML abstracts", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
     "soup": ("Weight average of the two fine-tunes above", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
+    "ft3_all": ("TextLens fine-tune, all 2026 chatbots + 8,000 human ML abstracts, 2026 spans weighted 2x, last checkpoint",
+                "RoBERTa-base (from Fakespot)", "Apache-2.0"),
 }
 if SHIPPED in DET_INFO:
     t, b, lic = DET_INFO[SHIPPED]

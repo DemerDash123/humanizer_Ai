@@ -90,19 +90,19 @@ def build(holdout: set[str], seed=11, short_cap=None, n_arxiv=0):
     for r in arxiv_human(n_arxiv, corpus):
         dest = va if in_val_group(r["group"]) else tr
         for kind, t in sample_spans(r, rng):
-            dest.append((t, 0, "arxivml", kind))
+            dest.append((t, 0, "arxivml", kind, "arxivml"))
     for r in corpus:
         if r["split"] not in ("train", "val"):
             continue
         dest = tr if r["split"] == "train" else va
         for kind, t in sample_spans(r, rng):
-            dest.append((t, r["label"], "classic", kind))
+            dest.append((t, r["label"], "classic", kind, r.get("domain", "")))
     for r in modern:
         if r["generator"] in holdout:
             continue
         dest = va if in_val_group(r["group"]) else tr
         for kind, t in sample_spans(r, rng):
-            dest.append((t, 1, "modern", kind))
+            dest.append((t, 1, "modern", kind, r["generator"]))
     rng.shuffle(tr)
     return tr, va
 
@@ -175,6 +175,8 @@ def main():
     ap.add_argument("--modern-weight", type=float, default=3.0, help="loss weight of 2026-chatbot spans")
     ap.add_argument("--eval-every", type=int, default=1500)
     ap.add_argument("--arxiv-human", type=int, default=0, help="add N human ML abstracts (arXiv <=2020)")
+    ap.add_argument("--select", choices=["best", "final"], default="best",
+                    help="keep the checkpoint with the best validation score, or simply the last one")
     a = ap.parse_args()
     t0 = time.time()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -187,7 +189,7 @@ def main():
     steps = int(math.ceil(len(tr) / a.bs) * a.epochs)
     sch = get_linear_schedule_with_warmup(opt, int(0.06 * steps), steps)
     scaler = torch.amp.GradScaler(enabled=dev == "cuda")
-    yv = np.array([x[1] for x in va]); sv = np.array([x[2] for x in va])
+    yv = np.array([x[1] for x in va]); sv = np.array([x[2] for x in va]); dv = np.array([x[4] for x in va])
     mod_mask = (sv == "modern") | ((sv == "classic") & (yv == 0))
     cls_mask = sv == "classic"
     acad_mask = sv == "arxivml"
@@ -200,11 +202,16 @@ def main():
         r = dict(step=step, auc_classic=round(float(roc_auc_score(yv[cls_mask], p[cls_mask])), 4),
                  tpr1_classic=round(tpr_at_1pct(yv[cls_mask], p[cls_mask]), 4),
                  tpr1_modern=round(tpr_at_1pct(yv[mod_mask], p[mod_mask]), 4), minutes=round((time.time() - t0) / 60, 1))
+        h = np.sort(p[cls_mask & (yv == 0)])
+        thr = h[int(math.ceil(0.99 * len(h))) - 1]
         if acad_mask.any():
             # share of held-out human ML abstracts above the classic 1%-FPR threshold: should stay near 1%
-            h = np.sort(p[cls_mask & (yv == 0)])
-            thr = h[int(math.ceil(0.99 * len(h))) - 1]
             r["fpr_ml_abstracts"] = round(float((p[acad_mask] > thr).mean()), 4)
+        # human false positives per validation domain at that threshold (the overall rate is 1% by construction)
+        per = {d: round(float((p[cls_mask & (yv == 0) & (dv == d)] > thr).mean()), 4)
+               for d in sorted(set(dv[cls_mask & (yv == 0)])) if (cls_mask & (yv == 0) & (dv == d)).sum() >= 100}
+        r["fpr_by_domain"] = per
+        r["worst_domain_fpr"] = max(per.values()) if per else None
         r["score"] = round(r["tpr1_classic"] + r["tpr1_modern"] - 2 * r.get("fpr_ml_abstracts", 0.0), 4)
         print("eval", json.dumps(r), flush=True)
         return r
@@ -229,7 +236,9 @@ def main():
                 print(f"step {step}/{steps} loss {loss.item():.4f} {((time.time()-t0)/60):.1f} min", flush=True)
             if step % a.eval_every == 0 or step >= steps:
                 r = evaluate()
-                if best is None or r["score"] > best["score"]:
+                if a.select == "final" and step < steps:
+                    continue
+                if a.select == "final" or best is None or r["score"] > best["score"]:
                     best = r
                     model.m.save_pretrained(out)
                     tok.save_pretrained(out)

@@ -5,7 +5,8 @@ The model lives in  app/detection/artifacts/transformer/  as
                      (or model.onnx.part00, .part01, ...: the GitHub repo keeps every file under 100 MB;
                      the parts are joined in memory here, and into one file by the installer build)
     tokenizer.json   Hugging Face fast-tokenizer file
-    detector.json    {"name", "source", "max_len", "output": "ai_logit" | "logits2", "ai_index", "normalize"}
+    detector.json    {"name", "title" (shown in Settings), "source", "max_len", "output": "ai_logit" | "logits2",
+                      "ai_index", "normalize", "sha256" (of the whole model, when it is stored in parts), "training"}
 It returns one AI logit per text. The stacker in model.py combines it with the classic components.
 If the files, onnxruntime or tokenizers are missing, or TEXTLENS_NEURAL_DETECTOR=false, the detector
 reports itself unavailable and TextLens falls back to the classic ensemble.
@@ -182,7 +183,7 @@ def get_detector() -> TransformerDetector | None:
 def status() -> dict:
     d = get_detector()
     if d is not None:
-        return dict(active=True, name=d.name, source=d.cfg.get("source"))
+        return dict(active=True, name=d.cfg.get("title") or d.name, source=d.cfg.get("source"))
     return dict(active=False, reason=_state["error"])
 
 

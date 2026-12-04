@@ -63,7 +63,8 @@ def add_training_info(name, dest: Path) -> dict:
     ft = Path(CANDIDATES[name][0]) / "textlens_finetune.json"
     if ft.exists():
         f = json.loads(ft.read_text())
-        cfg["source"] = f"{f['base']} (fine-tuned for TextLens)"
+        cfg["source"] = CANDIDATES[name][0]     # where the full-precision weights are (research GPU backend)
+        cfg["title"] = "TextLens neural detector (RoBERTa-base, fine-tuned for TextLens in 2026)"
         cfg["training"] = dict(base=f["base"], held_out=f.get("holdout", []),
                                human_ml_abstracts=int((f.get("args") or {}).get("arxiv_human") or 0), best=f.get("best"))
         (dest / "detector.json").write_text(json.dumps(cfg, indent=1))
