@@ -13,9 +13,11 @@ echo "corpora ready"
 pip install -q onnx onnxruntime-gpu tokenizers psutil datasketch "huggingface_hub>=0.30"
 
 # Separate environment with TextLens's exact pinned versions, for the current model and the dataset build
+# (Colab's Python has no ensurepip, so use uv to make the environment)
 if [ ! -x /content/tlenv/bin/python ]; then
-  python -m venv /content/tlenv
-  /content/tlenv/bin/pip install -q -r "$REPO/backend/requirements.txt" datasketch
+  pip install -q uv
+  uv venv -q /content/tlenv
+  uv pip install -q --python /content/tlenv/bin/python -r "$REPO/backend/requirements.txt" datasketch
 fi
 cd "$REPO/backend"
 [ -f research/data/corpus.jsonl ] || DATA_ROOT="$SRC" /content/tlenv/bin/python research/build_dataset.py | tail -14
