@@ -74,7 +74,7 @@ export default function RevisionPage() {
     if (dirty && !(await save())) return;
     try {
       const r = await api.post<Revision>(`/documents/${rev!.document_id}/revisions`, {
-        style, intensity, base_revision_id: id, block_ids: [...pick].map((i) => rev!.paragraphs![i].id),
+        engine: rev!.provider === "groq" ? "cloud" : "local", style, intensity, base_revision_id: id, block_ids: [...pick].map((i) => rev!.paragraphs![i].id),
       });
       nav(`/revision/${r.id}`); setPick(new Set());
     } catch (e) { toast("error", (e as Error).message); }

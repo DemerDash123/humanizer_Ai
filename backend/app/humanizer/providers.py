@@ -1,15 +1,21 @@
 """LLM provider abstraction for the Humanizer.
 
+Two engines can be configured side by side:
+  * local  (TEXTLENS_HUMANIZER_*)        default; usually Ollama on this computer
+  * cloud  (TEXTLENS_HUMANIZER_CLOUD_*)  optional, e.g. Groq's free tier with a much larger model
 Providers
-  * ollama / openai_compatible - any server implementing POST {base}/chat/completions
-                                  (Ollama, LM Studio, vLLM, llama.cpp server, OpenAI, Groq, ...)
-  * openai                     - OpenAI's API (openai_compatible with the default base URL)
-  * anthropic                  - official Anthropic Python SDK
-Credentials come only from environment/.env; they are never logged or returned by the API.
+  * ollama            - Ollama's native /api/chat (thinking off, bounded context for small PCs)
+  * openai_compatible - any server implementing POST {base}/chat/completions (LM Studio, vLLM, ...)
+  * groq              - Groq's OpenAI-compatible API, with reasoning kept short and hidden
+  * openai            - OpenAI's API
+  * anthropic         - official Anthropic Python SDK
+Credentials come only from environment/.env/settings file; they are never logged or returned by the API.
 """
 from __future__ import annotations
 
 import logging
+import re
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -47,8 +53,11 @@ class Provider:
 
 
 class OpenAICompatibleProvider(Provider):
-    def __init__(self, name: str, base_url: str, model: str, api_key: str | None, local: bool):
+    def __init__(self, name: str, base_url: str, model: str, api_key: str | None, local: bool,
+                 extra: dict | None = None, retries_429: int = 0):
         self.name, self.base_url, self.model, self._key, self.local = name, base_url.rstrip("/"), model, api_key, local
+        self.extra = extra or {}
+        self.retries_429 = retries_429
 
     def _headers(self):
         h = {"Content-Type": "application/json"}
@@ -62,20 +71,30 @@ class OpenAICompatibleProvider(Provider):
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "temperature": settings.humanizer_temperature,
             "stream": False,
+            **self.extra,
         }
-        try:
-            r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers(),
-                           timeout=settings.humanizer_timeout_s)
-        except httpx.ConnectError:
-            raise ProviderError(f"Could not connect to the {self.name} server at {self.base_url}. Is it running?")
-        except httpx.TimeoutException:
-            raise ProviderError("The language model took too long to respond. Try a shorter passage or a faster model.")
+        for attempt in range(self.retries_429 + 1):
+            try:
+                r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers(),
+                               timeout=settings.humanizer_timeout_s)
+            except httpx.ConnectError:
+                raise ProviderError(f"Could not connect to the {self.name} server at {self.base_url}. Is it running?")
+            except httpx.TimeoutException:
+                raise ProviderError("The language model took too long to respond. Try a shorter passage or a faster model.")
+            if r.status_code != 429 or attempt == self.retries_429:
+                break
+            # free tiers allow a few thousand tokens per minute: wait as asked, then retry
+            try:
+                wait = float(r.headers.get("retry-after", "10"))
+            except ValueError:
+                wait = 10.0
+            time.sleep(min(max(wait, 1.0), 30.0))
         if r.status_code == 401 or r.status_code == 403:
             raise ProviderError(f"The {self.name} provider rejected the credentials (HTTP {r.status_code}). Check the API key in .env.")
         if r.status_code == 404:
             raise ProviderError(f"Model '{self.model}' was not found on the {self.name} server.")
         if r.status_code == 429:
-            raise ProviderError("The language model provider is rate-limiting requests. Wait a moment and try again.")
+            raise ProviderError("The language model provider is rate-limiting requests (free-tier limit). Wait a minute and try again.")
         if r.status_code >= 400:
             raise ProviderError(f"The {self.name} provider returned an error (HTTP {r.status_code}).")
         try:
@@ -95,6 +114,86 @@ class OpenAICompatibleProvider(Provider):
             return False, f"HTTP {r.status_code}"
         except httpx.HTTPError:
             return False, "unreachable"
+
+
+class OllamaProvider(Provider):
+    """Ollama's native API, so thinking can be switched off (Qwen 3.x, etc.) and the context kept small."""
+    name = "ollama"
+    local = True
+
+    def __init__(self, base_url: str, model: str):
+        self.base_url = re.sub(r"/v1/?$", "", base_url.rstrip("/"))
+        self.model = model
+        self._think_ok = True
+
+    def complete(self, system: str, user: str) -> str:
+        body = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "stream": False,
+            "options": {"temperature": settings.humanizer_temperature, "num_ctx": settings.humanizer_num_ctx},
+            "keep_alive": "10m",
+        }
+        if self._think_ok:
+            body["think"] = False
+        try:
+            r = httpx.post(f"{self.base_url}/api/chat", json=body, timeout=settings.humanizer_timeout_s)
+            if r.status_code == 400 and "think" in r.text.lower() and self._think_ok:
+                self._think_ok = False          # older Ollama or a model without a thinking switch
+                body.pop("think", None)
+                r = httpx.post(f"{self.base_url}/api/chat", json=body, timeout=settings.humanizer_timeout_s)
+        except httpx.ConnectError:
+            raise ProviderError(f"Could not connect to Ollama at {self.base_url}. Is Ollama running?")
+        except httpx.TimeoutException:
+            raise ProviderError("The local model took too long to respond. Try a shorter passage, a smaller model, "
+                                "or the cloud engine.")
+        if r.status_code == 404:
+            raise ProviderError(f"Model '{self.model}' is not installed in Ollama. Run: ollama pull {self.model}")
+        if r.status_code >= 400:
+            msg = ""
+            try:
+                msg = str(r.json().get("error", ""))[:200]
+            except ValueError:
+                pass
+            if "memory" in msg.lower():
+                raise ProviderError("Not enough free memory for the local model. Close other programs or pick a smaller "
+                                    "model in settings.env, or use the cloud engine.")
+            raise ProviderError(f"Ollama returned an error (HTTP {r.status_code}){': ' + msg if msg else ''}.")
+        try:
+            content = r.json()["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            raise ProviderError("The language model returned an unexpected response format.")
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderError("The language model returned an empty response.")
+        return content
+
+    def health(self):
+        try:
+            r = httpx.get(f"{self.base_url}/api/tags", timeout=5)
+            if r.status_code >= 400:
+                return False, f"HTTP {r.status_code}"
+            names = [m.get("name", "") for m in r.json().get("models", [])]
+            if self.model not in names and f"{self.model}:latest" not in names:
+                return False, f"model not installed (ollama pull {self.model})"
+            return True, "reachable"
+        except (httpx.HTTPError, ValueError):
+            return False, "unreachable (is Ollama running?)"
+
+
+GROQ_URL = "https://api.groq.com/openai/v1"
+
+
+def groq_params(model: str) -> dict:
+    """Keep reasoning short and out of the answer, and leave room for the rewrite."""
+    m = model.lower()
+    extra = {"max_completion_tokens": 4096}
+    if "gpt-oss" in m:
+        extra.update(reasoning_effort="low", include_reasoning=False)
+    elif "qwen" in m:
+        extra.update(reasoning_effort="none")
+    elif "muse-spark" in m:
+        extra.update(reasoning_effort="low", reasoning_format="hidden")
+    return extra
 
 
 class AnthropicProvider(Provider):
@@ -151,36 +250,56 @@ class DisabledProvider(Provider):
         return False, "not configured"
 
 
-_provider: Provider | None = None
+_providers: dict[str, Provider] = {}
+ENGINES = ("local", "cloud")
 
 
-def build_provider() -> Provider:
-    p = settings.humanizer_provider.lower()
+def _make(provider: str, model: str, base_url: str | None, api_key: str | None) -> Provider:
+    p = (provider or "disabled").lower()
     if p == "ollama":
-        return OpenAICompatibleProvider("ollama", settings.humanizer_base_url or "http://localhost:11434/v1",
-                                        settings.humanizer_model, settings.humanizer_api_key, local=True)
-    if p == "openai_compatible":
-        if not settings.humanizer_base_url:
+        return OllamaProvider(base_url or "http://localhost:11434", model)
+    if p == "groq":
+        if not api_key:
             return DisabledProvider()
-        local = any(h in settings.humanizer_base_url for h in ("localhost", "127.0.0.1", "0.0.0.0"))
-        return OpenAICompatibleProvider("openai_compatible", settings.humanizer_base_url, settings.humanizer_model,
-                                        settings.humanizer_api_key, local=local)
+        return OpenAICompatibleProvider("groq", base_url or GROQ_URL, model, api_key, local=False,
+                                        extra=groq_params(model), retries_429=3)
+    if p == "openai_compatible":
+        if not base_url:
+            return DisabledProvider()
+        local = any(h in base_url for h in ("localhost", "127.0.0.1", "0.0.0.0"))
+        return OpenAICompatibleProvider("openai_compatible", base_url, model, api_key, local=local)
     if p == "openai":
-        return OpenAICompatibleProvider("openai", settings.humanizer_base_url or "https://api.openai.com/v1",
-                                        settings.humanizer_model, settings.humanizer_api_key, local=False)
+        if not api_key:
+            return DisabledProvider()
+        return OpenAICompatibleProvider("openai", base_url or "https://api.openai.com/v1", model, api_key, local=False)
     if p == "anthropic":
-        return AnthropicProvider(settings.humanizer_model, settings.humanizer_api_key)
+        return AnthropicProvider(model, api_key)
     return DisabledProvider()
 
 
-def get_provider() -> Provider:
-    global _provider
-    if _provider is None:
-        _provider = build_provider()
-    return _provider
+def build_provider(engine: str = "local") -> Provider:
+    if engine == "cloud":
+        return _make(settings.humanizer_cloud_provider, settings.humanizer_cloud_model,
+                     settings.humanizer_cloud_base_url, settings.humanizer_cloud_api_key)
+    return _make(settings.humanizer_provider, settings.humanizer_model,
+                 settings.humanizer_base_url, settings.humanizer_api_key)
 
 
-def set_provider(p: Provider | None):
-    """Used by tests to inject a fake provider."""
-    global _provider
-    _provider = p
+def get_provider(engine: str = "local") -> Provider:
+    if engine not in ENGINES:
+        engine = "local"
+    if engine not in _providers:
+        _providers[engine] = build_provider(engine)
+    return _providers[engine]
+
+
+def set_provider(p: Provider | None, engine: str = "local"):
+    """Used by tests to inject a fake provider (None = rebuild from settings on next use)."""
+    if p is None:
+        _providers.pop(engine, None)
+    else:
+        _providers[engine] = p
+
+
+def reset_providers():
+    _providers.clear()

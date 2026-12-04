@@ -1,3 +1,4 @@
+import json
 import io
 import re
 
@@ -372,3 +373,38 @@ def test_single_user_mode_opens_without_sign_in(client, monkeypatch):
 
 def test_single_user_mode_off_by_default(client):
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_cloud_engine_choice_and_key_storage(client, user, fake_provider, monkeypatch, tmp_path):
+    from app.config import settings
+    from app.humanizer import providers
+    monkeypatch.setattr(settings, "humanizer_cloud_api_key", None)
+    providers.set_provider(None, "cloud")
+    doc = client.post("/api/documents/text", json={"name": "c", "text": TEXT}).json()
+    # cloud engine not configured -> clear error, local engine still works
+    r = client.post(f"/api/documents/{doc['id']}/revisions", json={"engine": "cloud"})
+    assert r.status_code == 503 and "cloud engine" in r.json()["detail"]
+    assert client.post(f"/api/documents/{doc['id']}/revisions", json={"engine": "nonsense"}).status_code == 422
+    st = client.get("/api/settings/provider").json()
+    assert st["engines"]["cloud"]["configured"] is False and st["cloud_editable"] is False
+    assert "detector" in st
+    # server mode: the browser may not change keys
+    assert client.put("/api/settings/cloud", json={"api_key": "gsk_" + "a" * 30}).status_code == 403
+    # desktop mode: key goes to the settings file, is never returned, and the cloud engine becomes usable
+    f = tmp_path / "settings.env"
+    f.write_text("# comment\nTEXTLENS_HUMANIZER_MODEL=qwen3.5:4b\n")
+    monkeypatch.setattr(settings, "single_user", True)
+    monkeypatch.setattr(settings, "settings_file", f)
+    assert client.put("/api/settings/cloud", json={"api_key": "not a key!"}).status_code == 400
+    r = client.put("/api/settings/cloud", json={"api_key": "gsk_" + "a" * 30, "model": "openai/gpt-oss-120b"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["configured"] and body["provider"] == "groq" and "gsk_" not in json.dumps(body)
+    text = f.read_text()
+    assert "TEXTLENS_HUMANIZER_MODEL=qwen3.5:4b" in text and "# comment" in text
+    assert "TEXTLENS_HUMANIZER_CLOUD_API_KEY=gsk_" in text
+    assert "gsk_" not in json.dumps(client.get("/api/settings/provider").json())
+    # remove the key again
+    r = client.put("/api/settings/cloud", json={"remove_key": True, "model": "openai/gpt-oss-120b"})
+    assert r.json()["configured"] is False and "CLOUD_API_KEY" not in f.read_text()
+    providers.set_provider(None, "cloud")

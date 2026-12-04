@@ -45,7 +45,7 @@ def bucket(n):
 
 
 def thresholds(model, nwords):
-    thr = model.meta["thresholds"]
+    thr = model.active_meta()["thresholds"]
     b = bucket(nwords)
     if b not in thr:
         b = "40-100" if b == "lt40" else b

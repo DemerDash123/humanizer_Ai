@@ -22,6 +22,7 @@ export default function Humanizer() {
   const [keep, setKeep] = useState("");
   const [instr, setInstr] = useState("");
   const [prov, setProv] = useState<Provider | null>(null);
+  const [engine, setEngine] = useState<"local" | "cloud">("local");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
@@ -45,7 +46,7 @@ export default function Humanizer() {
       }
       setBusy("Starting the Humanizer…");
       const body: Record<string, unknown> = {
-        style, intensity, instructions: instr,
+        engine, style, intensity, instructions: instr,
         keep_terms: keep.split(",").map((s) => s.trim()).filter(Boolean),
       };
       if (tab === "doc" && scope === "selected") body.block_ids = [...selected];
@@ -54,7 +55,9 @@ export default function Humanizer() {
     } catch (e) { setErr((e as Error).message); setBusy(""); }
   };
 
-  const canRun = !busy && prov?.configured && (tab === "text" ? text.trim().length > 0 : tab === "file" ? !!file : !!docId && (scope === "all" || selected.size > 0));
+  const cloud = prov?.engines?.cloud;
+  const active = engine === "cloud" ? cloud : prov;
+  const canRun = !busy && active?.configured && (tab === "text" ? text.trim().length > 0 : tab === "file" ? !!file : !!docId && (scope === "all" || selected.size > 0));
 
   return (
     <div className="space-y-6">
@@ -62,8 +65,8 @@ export default function Humanizer() {
         <h1 className="text-2xl font-semibold">Humanizer</h1>
         <p className="text-sm text-slate-500">Improve clarity, flow and readability while preserving meaning, facts, terminology and your voice. You review and approve every change.</p>
       </div>
-      {prov && !prov.configured && <Alert kind="warn">No language model is configured for the Humanizer. See <Link className="underline" to="/settings">Settings</Link> for setup (local Ollama or a cloud API key in <code>.env</code>).</Alert>}
-      {prov?.configured && !prov.reachable && <Alert kind="warn">The {prov.provider} server ({prov.base_url ?? prov.model}) is not reachable right now: {prov.status}. Start it, then try again.</Alert>}
+      {active && !active.configured && <Alert kind="warn">No language model is configured for this engine. See <Link className="underline" to="/settings">Settings</Link> for setup (local Ollama, or a free Groq key for the cloud engine).</Alert>}
+      {active?.configured && !active.reachable && <Alert kind="warn">The {active.provider} model ({active.model}) is not reachable right now: {active.status}.{engine === "local" && cloud?.configured ? " You can switch to the cloud engine." : ""}</Alert>}
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="card p-5">
           <div role="tablist" className="mb-4 inline-flex flex-wrap rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
@@ -125,6 +128,19 @@ export default function Humanizer() {
           )}
         </div>
         <div className="card space-y-4 p-5">
+          <fieldset>
+            <legend className="label">Rewriting model</legend>
+            <div className="space-y-2">
+              <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${engine === "local" ? "border-brand-500 bg-brand-50/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-800"}`}>
+                <input type="radio" name="engine" className="mt-1" checked={engine === "local"} onChange={() => setEngine("local")} />
+                <span><b>On this computer</b>{prov?.model ? ` · ${prov.model}` : ""}<br /><span className="text-xs text-slate-500">Private: text never leaves your PC. Slower on computers without a graphics card.</span></span>
+              </label>
+              <label className={`flex items-start gap-3 rounded-xl border p-3 text-sm ${cloud?.configured ? "cursor-pointer" : "opacity-60"} ${engine === "cloud" ? "border-brand-500 bg-brand-50/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-800"}`}>
+                <input type="radio" name="engine" className="mt-1" disabled={!cloud?.configured} checked={engine === "cloud"} onChange={() => setEngine("cloud")} />
+                <span><b>Cloud (Groq)</b>{cloud?.configured ? ` · ${cloud.model}` : ""}<br /><span className="text-xs text-slate-500">{cloud?.configured ? "Much larger model, fast. Your text is sent to Groq." : <>Add a free Groq API key in <Link className="underline" to="/settings">Settings</Link> to use a much larger model.</>}</span></span>
+              </label>
+            </div>
+          </fieldset>
           <div>
             <label className="label" htmlFor="style">Writing style</label>
             <select id="style" className="input" value={style} onChange={(e) => setStyle(e.target.value)}>{STYLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -152,7 +168,7 @@ export default function Humanizer() {
           <button className="btn-primary w-full" disabled={!canRun} onClick={run}>Humanize</button>
           {busy && <Spinner label={busy} />}
           {err && <Alert kind="error">{err}</Alert>}
-          {prov?.configured && <p className="text-xs text-slate-500">Model: {prov.model} via {prov.provider} {prov.local ? "(runs locally — text stays on this machine)" : "(cloud API — text is sent to the provider)"}</p>}
+          {active?.configured && <p className="text-xs text-slate-500">Model: {active.model} via {active.provider} {active.local ? "(runs locally — text stays on this machine)" : "(cloud API — text is sent to the provider)"}</p>}
           <p className="text-xs text-slate-500">The Humanizer improves writing quality. It does not guarantee any particular result from AI detectors and should not be used to misrepresent authorship.</p>
         </div>
       </div>

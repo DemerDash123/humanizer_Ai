@@ -95,11 +95,12 @@ def verify(original: str, revised: str, keep_terms=None) -> dict:
                 length_ratio=round(ratio, 2), issues=issues)
 
 
+_THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
 _PREFACE = re.compile(r"^\s*(?:here(?:'s| is) (?:the |a )?(?:revised|rewritten|edited|improved)[^\n:]*:|sure[,!][^\n]*\n|revised text:)\s*", re.I)
 
 
 def clean_output(s: str) -> str:
-    s = s.strip()
+    s = _THINK.sub("", s).strip()
     s = _PREFACE.sub("", s).strip()
     if len(s) > 2 and s[0] == s[-1] == '"' and s.count('"') == 2:
         s = s[1:-1]
@@ -127,12 +128,12 @@ class RewriteResult:
 
 
 def rewrite_paragraphs(paras: list[str], style: str, intensity: str, keep_terms=None,
-                       instructions: str = "", skip: set[int] | None = None) -> RewriteResult:
+                       instructions: str = "", skip: set[int] | None = None, engine: str = "local") -> RewriteResult:
     if style not in STYLES:
         raise ValueError("unknown style")
     if intensity not in INTENSITY:
         raise ValueError("unknown intensity")
-    provider = get_provider()
+    provider = get_provider(engine)
     lang = "English" if is_probably_english(" ".join(paras)) else "the same language as the input"
     extra = ""
     if keep_terms:

@@ -107,7 +107,7 @@ def health():
     from .detection.engine import get_model
     try:
         m = get_model()
-        det = dict(ok=True, version=m.meta.get("version"))
+        det = dict(ok=True, version=m.meta.get("version"), neural=m.neural_active())
     except Exception:
         det = dict(ok=False)
     return dict(status="ok", detector=det)
@@ -424,7 +424,11 @@ STYLE_RE = "^(natural|academic|professional|simple|formal|personal)$"
 INT_RE = "^(light|medium|strong)$"
 
 
+ENGINE_RE = "^(local|cloud)$"
+
+
 class HumanizeIn(BaseModel):
+    engine: str = Field("local", pattern=ENGINE_RE)
     style: str = Field("natural", pattern=STYLE_RE)
     intensity: str = Field("medium", pattern=INT_RE)
     keep_terms: list[str] = Field(default_factory=list, max_length=100)
@@ -439,10 +443,11 @@ def start_revision(doc_id: str, body: HumanizeIn, u: User = Depends(current_user
     from .humanizer.providers import get_provider
     limiter.check(f"humanize:{u.id}", settings.rate_humanize_per_min)
     d = _doc_or_404(db, u, doc_id)
-    prov = get_provider()
+    prov = get_provider(body.engine)
     info = prov.info()
     if not info.configured:
-        raise HTTPException(503, "The Humanizer has no language model configured. See Settings for setup instructions.")
+        what = "cloud engine" if body.engine == "cloud" else "language model"
+        raise HTTPException(503, f"The Humanizer has no {what} configured. See Settings for setup instructions.")
     ext = storage.get_json(u.id, d.id, "extraction.json")
     blocks = [dict(id=b["id"], kind=b["kind"]) for b in ext["blocks"] if b["kind"] != "furniture"]
     original = [b["text"] for b in ext["blocks"] if b["kind"] != "furniture"]
@@ -465,7 +470,8 @@ def start_revision(doc_id: str, body: HumanizeIn, u: User = Depends(current_user
     storage.put_json(u.id, d.id, f"rev_{r.id}.json", dict(blocks=blocks, original=original, revised=revised,
                                                           final=revised or list(original), checks=[], errors=[]))
     db.commit()
-    jobs.submit_revision(r.id, dict(keep_terms=body.keep_terms, instructions=body.instructions, only=only))
+    jobs.submit_revision(r.id, dict(keep_terms=body.keep_terms, instructions=body.instructions, only=only,
+                                    engine=body.engine))
     return _rev_summary(r)
 
 
@@ -578,6 +584,7 @@ def export_revision(rid: str, format: str = Query("docx", pattern="^(pdf|docx|tx
 
 
 class PassageIn(BaseModel):
+    engine: str = Field("local", pattern=ENGINE_RE)
     text: str = Field(min_length=1, max_length=20000)
     style: str = Field("natural", pattern=STYLE_RE)
     intensity: str = Field("medium", pattern=INT_RE)
@@ -592,7 +599,7 @@ def humanize_passage(body: PassageIn, u: User = Depends(current_user)):
     from .humanizer.engine import rewrite_paragraphs, word_diff
     limiter.check(f"humanize:{u.id}", settings.rate_humanize_per_min)
     paras = [p for p in re.split(r"\n\s*\n", body.text) if p.strip()] or [body.text]
-    res = rewrite_paragraphs(paras, body.style, body.intensity, body.keep_terms, body.instructions)
+    res = rewrite_paragraphs(paras, body.style, body.intensity, body.keep_terms, body.instructions, engine=body.engine)
     if res.errors and not res.checks:
         raise HTTPException(502, res.errors[0])
     revised = "\n\n".join(res.paragraphs)
@@ -600,14 +607,73 @@ def humanize_passage(body: PassageIn, u: User = Depends(current_user)):
 
 
 # ------------------------------------------------------------------ settings / dashboard / privacy
-@router.get("/settings/provider")
-def provider_status(u: User = Depends(current_user)):
+def _engine_status(engine: str) -> dict:
     from .humanizer.providers import get_provider
-    p = get_provider()
+    p = get_provider(engine)
     info = p.info()
     ok, msg = p.health() if info.configured else (False, "not configured")
     return dict(provider=info.name, model=info.model, base_url=info.base_url, local=info.local,
                 configured=info.configured, reachable=ok, status=msg)
+
+
+@router.get("/settings/provider")
+def provider_status(u: User = Depends(current_user)):
+    from .detection.transformer import status as neural_status
+    local = _engine_status("local")
+    return dict(local, engines=dict(local=local, cloud=_engine_status("cloud")),
+                cloud_editable=bool(settings.single_user and settings.settings_file),
+                detector=neural_status())
+
+
+CLOUD_MODELS = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "minimaxai/minimax-m2.7", "openai/gpt-oss-20b",
+                "llama-3.3-70b-versatile")
+
+
+class CloudIn(BaseModel):
+    api_key: str | None = Field(None, max_length=300)   # None or "" = keep the stored key
+    model: str = Field("openai/gpt-oss-120b", pattern=r"^[\w./:-]{1,100}$")
+    remove_key: bool = False
+
+
+def _write_setting_lines(path: Path, values: dict[str, str | None]):
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    out, done = [], set()
+    for line in lines:
+        k = line.split("=", 1)[0].strip()
+        if k in values:
+            done.add(k)
+            if values[k] is not None:
+                out.append(f"{k}={values[k]}")
+            continue
+        out.append(line)
+    out += [f"{k}={v}" for k, v in values.items() if k not in done and v is not None]
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+@router.put("/settings/cloud")
+def set_cloud_engine(body: CloudIn, u: User = Depends(current_user)):
+    """Desktop app only: store the Groq key/model in the local settings file (never sent back)."""
+    from .humanizer.providers import set_provider
+    if not (settings.single_user and settings.settings_file):
+        raise HTTPException(403, "The cloud engine is configured by the server administrator in .env.")
+    key = (body.api_key or "").strip()
+    if key and not re.fullmatch(r"[A-Za-z0-9_\-]{10,300}", key):
+        raise HTTPException(400, "That does not look like an API key.")
+    values: dict[str, str | None] = {"TEXTLENS_HUMANIZER_CLOUD_PROVIDER": "groq",
+                                     "TEXTLENS_HUMANIZER_CLOUD_MODEL": body.model}
+    if body.remove_key:
+        values["TEXTLENS_HUMANIZER_CLOUD_API_KEY"] = None
+        settings.humanizer_cloud_api_key = None
+    elif key:
+        values["TEXTLENS_HUMANIZER_CLOUD_API_KEY"] = key
+        settings.humanizer_cloud_api_key = key
+    _write_setting_lines(Path(settings.settings_file), values)
+    settings.humanizer_cloud_provider = "groq"
+    settings.humanizer_cloud_model = body.model
+    set_provider(None, "cloud")
+    return _engine_status("cloud")
 
 
 @router.get("/stats")

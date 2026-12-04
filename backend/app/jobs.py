@@ -75,7 +75,8 @@ def run_revision(revision_id: str, params: dict):
             only = params.get("only")
             if only is not None:
                 skip |= {i for i in range(len(paras)) if i not in set(only)}
-            res = rewrite_paragraphs(paras, r.style, r.intensity, params.get("keep_terms"), params.get("instructions", ""), skip)
+            res = rewrite_paragraphs(paras, r.style, r.intensity, params.get("keep_terms"), params.get("instructions", ""), skip,
+                                     engine=params.get("engine", "local"))
             base = rev.get("revised") or paras
             revised = [res.paragraphs[i] if i not in skip else base[i] for i in range(len(paras))]
             rev["revised"] = revised

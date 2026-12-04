@@ -26,7 +26,9 @@ if INSTALLED:
     env_file = USER_DIR / "settings.env"
     if not env_file.exists():
         env_file.write_text("# TextLens settings (same names as .env.example). Restart TextLens after editing.\n"
-                            "# Example: TEXTLENS_HUMANIZER_MODEL=qwen2.5:3b-instruct\n", encoding="utf-8")
+                            "# Local rewriting model (Ollama), e.g.: TEXTLENS_HUMANIZER_MODEL=qwen3.5:4b\n"
+                            "# The Groq cloud engine can be set up from the Settings page.\n", encoding="utf-8")
+    os.environ.setdefault("TEXTLENS_SETTINGS_FILE", str(env_file))
     for line in env_file.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
@@ -86,7 +88,9 @@ def pick_ollama_model() -> None:
         want = settings.humanizer_model
         if not names or want in names or f"{want}:latest" in names:
             return
-        pref = [n for n in names if "instruct" in n.lower()] or names
+        ranked = ("qwen3.5:4b", "qwen3.5:2b", "phi4-mini", "qwen2.5:3b")   # best first for 6-8 GB PCs
+        pref = [n for r in ranked for n in names if n.startswith(r)] or \
+               [n for n in names if "instruct" in n.lower()] or names
         settings.humanizer_model = pref[0]
         print(f"humanizer: model {want!r} not installed in Ollama, using {pref[0]!r}")
     except Exception as e:  # Ollama not running: the app shows the status on its Settings page

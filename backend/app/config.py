@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     soffice_path: str | None = None          # full path to LibreOffice soffice(.exe) if it is not on PATH
     ocr_dpi: int = 300
     analysis_workers: int = 2
+    # neural (transformer) detector, run with ONNX Runtime on the CPU; false = classic ensemble only
+    neural_detector: bool = True
+    neural_threads: int = 0                  # 0 = automatic (up to 4 CPU threads)
 
     # rate limits (requests per minute per user / ip)
     rate_auth_per_min: int = 10
@@ -49,9 +52,19 @@ class Settings(BaseSettings):
     humanizer_model: str = "llama3.1:8b"
     humanizer_base_url: str | None = None    # e.g. http://localhost:11434/v1 for Ollama
     humanizer_api_key: str | None = None     # read from env only, never returned by the API
-    humanizer_timeout_s: int = 180
+    humanizer_timeout_s: int = 300
     humanizer_max_chunk_words: int = 350
     humanizer_temperature: float = 0.4
+    humanizer_num_ctx: int = 4096            # Ollama context window: small enough for 6-8 GB PCs
+
+    # optional second ("cloud") engine the user can pick per rewrite, e.g. Groq's free tier
+    humanizer_cloud_provider: str = "groq"   # groq | openai_compatible | openai | anthropic | disabled
+    humanizer_cloud_model: str = "openai/gpt-oss-120b"
+    humanizer_cloud_base_url: str | None = None   # default for groq: https://api.groq.com/openai/v1
+    humanizer_cloud_api_key: str | None = None    # read from env/settings file only, never returned by the API
+
+    # desktop app: the settings file the Settings page may update (set by the desktop launcher)
+    settings_file: Path | None = None
 
     @property
     def db_url(self) -> str:

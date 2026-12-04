@@ -96,4 +96,12 @@ export type Revision = {
   paragraphs?: RevParagraph[]; checks?: Check[]; errors?: string[]; stats?: { similarity: number; words_before: number; words_after: number };
 };
 export type DocDetail = DocSummary & { blocks: Block[]; analyses: AnalysisSummary[]; revision_list: Revision[] };
-export type Provider = { provider: string; model: string; base_url: string | null; local: boolean; configured: boolean; reachable: boolean; status: string };
+export type Engine = { provider: string; model: string; base_url: string | null; local: boolean; configured: boolean; reachable: boolean; status: string };
+export type DetectorStatus = { active: boolean; name?: string; source?: string; reason?: string | null };
+export type Provider = Engine & { engines?: { local: Engine; cloud: Engine }; cloud_editable?: boolean; detector?: DetectorStatus };
+export const CLOUD_MODELS: [string, string][] = [
+  ["openai/gpt-oss-120b", "GPT-OSS 120B (recommended, stable)"],
+  ["qwen/qwen3.8-27b", "Qwen 3.8 27B (preview)"],
+  ["minimaxai/minimax-m2.7", "MiniMax M2.7 (preview)"],
+  ["openai/gpt-oss-20b", "GPT-OSS 20B (faster)"],
+];

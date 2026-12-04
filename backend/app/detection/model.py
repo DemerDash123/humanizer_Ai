@@ -5,8 +5,11 @@ Components
   B  style_clf   - stylometric/burstiness/function-word features, gradient-boosted trees
   C  lm_llr      - human-vs-AI n-gram LM log-likelihood ratios over words and over
                    topic-independent word classes (syntactic "perplexity" signal)
+  T  transformer - optional neural classifier (ONNX, int8; see transformer.py)
   Stacker        - logistic regression over component outputs + log(length), fit on the
-                   validation split (out-of-sample for A/B/C) -> calibrated span score
+                   validation split (out-of-sample for A/B/C) -> calibrated span score.
+                   When the stack uses T and T cannot run on this computer, the classic stacker
+                   and its thresholds (meta["classic"]) are used instead.
 """
 from __future__ import annotations
 
@@ -45,6 +48,7 @@ class DetectorModel:
     lm_cls_a: NGramLM
     stacker: object = None
     meta: dict = field(default_factory=dict)
+    stacker_classic: object = None   # A+B+C stacker, used when the neural component is unavailable
 
     # ---------- component outputs ----------
     def ngram_matrix(self, texts):
@@ -64,7 +68,7 @@ class DetectorModel:
                                         llr_features(self.lm_cls_h, self.lm_cls_a, ci)]))
         return np.vstack(rows)
 
-    def component_scores(self, texts):
+    def component_scores(self, texts, with_tf: bool = False):
         """Returns dict of component outputs (logits / features)."""
         X = self.ngram_matrix(texts)
         a = self.ngram_clf.decision_function(X)
@@ -73,7 +77,13 @@ class DetectorModel:
         b = np.log(pb / (1 - pb))
         L = self.llr_matrix(texts)
         nwords = np.array([max(1, len(word_tokens(t))) for t in texts], dtype=float)
-        return dict(ngram=a, style=b, llr=L, nwords=nwords, dense=D)
+        comp = dict(ngram=a, style=b, llr=L, nwords=nwords, dense=D)
+        if with_tf:
+            from .transformer import get_detector
+            det = get_detector()
+            if det is not None:
+                comp["tf"] = det.logits(list(texts))
+        return comp
 
     @staticmethod
     def stack_features(comp, use=("ngram", "style", "llr")):
@@ -86,12 +96,36 @@ class DetectorModel:
         if "llr" in use:
             cols += [comp["llr"][:, i] for i in range(comp["llr"].shape[1])]
             cols += [comp["llr"][:, 0] * loglen, comp["llr"][:, 8] * loglen]
+        if "tf" in use:
+            tf = np.clip(comp["tf"], -12, 12)
+            cols += [tf, tf * loglen]
         cols += [loglen]
         return np.column_stack(cols)
 
+    # ---------- which stack runs on this computer ----------
+    def neural_in_stack(self) -> bool:
+        return "tf" in tuple(self.meta.get("stack_use", ()))
+
+    def neural_active(self) -> bool:
+        if not self.neural_in_stack():
+            return False
+        from .transformer import get_detector
+        return get_detector() is not None
+
+    def active_meta(self) -> dict:
+        """stack_use + thresholds of the stack that actually runs (neural or classic fallback)."""
+        if self.neural_in_stack() and not self.neural_active():
+            return self.meta["classic"]
+        return self.meta
+
     def predict_proba(self, texts, comp=None):
-        comp = comp or self.component_scores(texts)
-        Z = self.stack_features(comp, self.meta.get("stack_use", ("ngram", "style", "llr")))
+        use_tf = self.neural_active()
+        comp = comp or self.component_scores(texts, with_tf=use_tf)
+        if self.neural_in_stack() and "tf" not in comp:
+            cm = self.meta["classic"]
+            Z = self.stack_features(comp, tuple(cm["stack_use"]))
+            return self.stacker_classic.predict_proba(Z)[:, 1], comp
+        Z = self.stack_features(comp, tuple(self.meta.get("stack_use", ("ngram", "style", "llr"))))
         return self.stacker.predict_proba(Z)[:, 1], comp
 
     # ---------- persistence ----------
