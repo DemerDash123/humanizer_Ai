@@ -95,14 +95,18 @@ def gen(models: list[str], out: Path, engine_provider: str = "ollama"):
     jobs = [(i % len(items), st, it) for i, (st, it) in enumerate(plan)]
     res_path = out / "humanizer_gen.jsonl"
     done = set()
-    if res_path.exists():
-        for l in open(res_path):
-            r = json.loads(l)
-            done.add((r["model"], r["item"], r["style"], r["intensity"]))
+    if res_path.exists():          # keep finished rewrites; failed ones are retried
+        kept = [r for r in map(json.loads, open(res_path)) if not r["error"]]
+        res_path.write_text("".join(json.dumps(r) + "\n" for r in kept))
+        done = {(r["model"], r["item"], r["style"], r["intensity"]) for r in kept}
     for m in models:
         settings.humanizer_provider = engine_provider
         settings.humanizer_model = m
         providers.reset_providers()
+        ok, why = providers.get_provider().health()
+        if not ok:
+            print(f"SKIP {m}: {why}", flush=True)
+            continue
         for idx, st, it in jobs:
             if (m, idx, st, it) in done:
                 continue
