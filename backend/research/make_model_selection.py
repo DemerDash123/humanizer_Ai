@@ -1,0 +1,117 @@
+"""Render docs/MODEL_SELECTION.md tables from the benchmark result files (no hand-typed numbers).
+
+Inputs (research/results/): bench_results.json, speed_results.json (bench_transformers.py / bench_speed.py)
+                            humanizer_summary.json, humanizer_cpu.json (eval_humanizer.py)
+The narrative around the tables lives in research/model_selection_notes.md (written after looking at them).
+"""
+import json
+from pathlib import Path
+
+RES = Path(__file__).resolve().parent / "results"
+OUT = Path(__file__).resolve().parents[2] / "docs" / "MODEL_SELECTION.md"
+NOTES = Path(__file__).resolve().parent / "model_selection_notes.md"
+
+
+def load(name):
+    p = RES / name
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+pct = lambda x: "—" if x is None else f"{x*100:.1f}%"
+num = lambda x, d=3: "—" if x is None else f"{x:.{d}f}"
+B, S, H, HC = load("bench_results.json"), load("speed_results.json"), load("humanizer_summary.json"), load("humanizer_cpu.json")
+
+DET_INFO = {
+    "textlens_current": ("TextLens 1.0 classic ensemble", "—", "this repo"),
+    "desklib_deberta_large": ("desklib/ai-text-detector-v1.01", "DeBERTa-v3-large", "MIT"),
+    "tabularis_modernbert_base": ("tabularisai/ai-text-detection", "ModernBERT-base", "MIT"),
+    "vanguard_modernbert_large": ("ShantanuT01/vanguard-ai-text-detector", "ModernBERT-large", "MIT"),
+    "fakespot_roberta_base": ("fakespot-ai/roberta-base-ai-text-detection-v1", "RoBERTa-base", "Apache-2.0"),
+    "jaspai_modernbert_raidmix": ("jaspai/modernbert-ai-text-detector-raid-mix", "ModernBERT-base", "MIT"),
+    "ettin_68m_onnx": ("Deckard618/textdet (ettin-68m)", "Ettin 68M encoder", "MIT"),
+    "ettin_150m_onnx": ("Deckard618/textdet (ettin-150m)", "Ettin 150M encoder", "MIT"),
+}
+
+
+def g(r, s, k):
+    return (r.get("sets", {}).get(s) or {}).get(k)
+
+
+def mean_of(r, prefix, k):
+    v = [x.get(k) for n, x in r.get("sets", {}).items() if n.startswith(prefix) and x.get(k) is not None]
+    return sum(v) / len(v) if v else None
+
+
+L = []
+if NOTES.exists():
+    L.append(NOTES.read_text(encoding="utf-8").split("<!-- TABLES -->")[0].rstrip())
+    L.append("")
+L += ["## Detector candidates: accuracy (document level)", "",
+      "Every model was given the same documents (first 600 words). Each model's threshold was set so that **1% of the "
+      "validation human documents** score above it, then applied unchanged to every set below. *Human flagged* should be low, "
+      "*AI caught* high. `2026 chatbots` = AI answers from seven 2026 models (GPT-5.6, Gemini 3.7 Flash, Grok 4.6, DeepSeek V4, "
+      "Qwen 3.8 Max, GLM-5.3, Nemotron 3.5); `Claude probe` = 5 texts written for this test by Claude Opus 5.5.", "",
+      "| Model | Base | Test AUC | Test: human flagged | Test: AI caught | 2026 chatbots caught | Claude probe caught | Non-native human flagged | Liang human/AI (flag/catch) | Humanized AI caught | Creative-writing AI caught | Unseen 2023 generators caught |",
+      "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+for name, r in B.items():
+    title, base, _ = DET_INFO.get(name, (name, "", ""))
+    if "error" in r:
+        L.append(f"| {title} | {base} | failed: `{r['error'][:80]}` | | | | | | | | | |")
+        continue
+    L.append(" | ".join([
+        f"| {title}", base, num(g(r, "test", "auc")), pct(g(r, "test", "human_flagged")), pct(g(r, "test", "ai_caught")),
+        pct(g(r, "modern_2026", "ai_caught")), pct(g(r, "claude_probe", "ai_caught")), pct(g(r, "heldout_nonnative", "human_flagged")),
+        f"{pct(g(r, 'heldout_liang', 'human_flagged'))} / {pct(g(r, 'heldout_liang', 'ai_caught'))}",
+        pct(g(r, "heldout_humanized", "ai_caught")),
+        pct(mean_of(r, "ood_domain:", "ai_caught")), pct(mean_of(r, "ood_generator:", "ai_caught"))]) + " |")
+L += ["", "Some candidates were trained on public corpora that overlap with parts of the TextLens test split "
+      "(e.g. RAID or M4-derived data), so their *Test* columns may be optimistic. The 2026-chatbot, Claude-probe, "
+      "Liang and non-native columns are the fairest comparison.", ""]
+
+if B:
+    first = next(iter(B.values()))
+    gens = sorted(k.split(":")[2] for k in first.get("sets", {}) if k.startswith("modern_2026:generator:"))
+    if gens:
+        L += ["### 2026 chatbots, per generator (share caught at the 1% threshold)", "",
+              "| Model | " + " | ".join(x.split("/")[-1] for x in gens) + " |", "|---|" + "---|" * len(gens)]
+        for name, r in B.items():
+            if "error" in r:
+                continue
+            cells = [pct((r["sets"].get(f"modern_2026:generator:{x}:ai") or {}).get("rate_flagged")) for x in gens]
+            L.append(f"| {DET_INFO.get(name, (name,))[0]} | " + " | ".join(cells) + " |")
+        L.append("")
+
+if S:
+    L += ["## Detector candidates: cost on a PC without a graphics card", "",
+          "int8 ONNX models run with ONNX Runtime on **2 CPU threads** (Colab CPU), the way TextLens runs them. "
+          "*Parity* compares the int8 model with the full-precision GPU model on the same 800 documents.", "",
+          "| Model | int8 file | RAM for the model | 1 chunk of 512 tokens | 16 sentence windows | AUC int8 / full precision | logit correlation |",
+          "|---|---|---|---|---|---|---|"]
+    for name, r in S.items():
+        title = DET_INFO.get(name, (name,))[0]
+        if "error" in r:
+            L.append(f"| {title} | export failed: `{r['error'][:80]}` | | | | | |")
+            continue
+        L.append(f"| {title} | {r.get('size_mb')} MB | {r.get('ram_mb')} MB | {r.get('ms_doc_chunk_512')} ms | {r.get('ms_16_windows')} ms | "
+                 f"{num(r.get('parity_auc_int8'))} / {num(r.get('parity_auc_fp32'))} | {num(r.get('corr_logit_fp32_int8'))} |")
+    L.append("")
+
+if H:
+    L += ["## Humanizer models: measured quality", "",
+          "40 paragraphs (human news/Wikipedia/arXiv/essays, AI text from 2023 models, AI text from 2026 chatbots, non-native "
+          "essays), rewritten through TextLens's own pipeline (natural/medium for all, academic/light for every fourth). "
+          "*Facts kept* = TextLens's checker found every number, citation, acronym and name and nothing new. *Meaning* = "
+          "embedding similarity original↔rewrite (all-mpnet-base-v2). Judge scores (1–5) come from Gemma 4 12B, which is "
+          "not a candidate, shown original and rewrite without the model name. *CPU speed* = Ollama on 2 CPU threads, no GPU.", "",
+          "| Model | Facts kept | Meaning (cosine) | Judge: meaning | Judge: clarity | Judge: grammar | Added claims | Words changed (medium / light) | CPU speed | Errors |",
+          "|---|---|---|---|---|---|---|---|---|---|"]
+    for m, r in H.items():
+        cpu = (HC.get(m) or {}).get("cpu_tok_s")
+        L.append(f"| {m} | {pct(r['facts_kept'])} | {num(r['meaning_cos'])} | {num(r['judge_meaning'], 2)} | {num(r['judge_clarity'], 2)} | "
+                 f"{num(r['judge_grammar'], 2)} | {pct(r['added_facts'])} | {pct(r['changed_words_medium'])} / {pct(r['changed_words_light'])} | "
+                 f"{'—' if cpu is None else f'{cpu} tokens/s'} | {r['errors']}/{r['n']} |")
+    L.append("")
+if NOTES.exists() and "<!-- TABLES -->" in NOTES.read_text(encoding="utf-8"):
+    L.append(NOTES.read_text(encoding="utf-8").split("<!-- TABLES -->")[1].strip())
+OUT.write_text("\n".join(L) + "\n", encoding="utf-8")
+print("wrote", OUT)

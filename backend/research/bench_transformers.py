@@ -126,7 +126,11 @@ class TorchScorer:
             self.model = DesklibAIDetectionModel.from_pretrained(hf_id)
             self.ai_index = None
         else:
-            self.model = AutoModelForSequenceClassification.from_pretrained(hf_id)
+            cfg = AutoConfig.from_pretrained(hf_id)
+            kw = {}
+            if getattr(cfg, "model_type", "") == "modernbert":
+                kw = dict(reference_compile=False)   # torch.compile recompiles per batch shape: very slow here
+            self.model = AutoModelForSequenceClassification.from_pretrained(hf_id, **kw)
             n = self.model.config.num_labels
             id2l = {int(k): str(v).lower() for k, v in self.model.config.id2label.items()}
             print("  id2label:", id2l)
@@ -311,7 +315,7 @@ def main():
         if cache.exists() and len(np.load(cache)) == len(flat):
             arr = np.load(cache)
         else:
-            print(f"== scoring {name} on {len(flat)} texts")
+            print(f"== scoring {name} on {len(flat)} texts", flush=True)
             try:
                 if name == "textlens_current":
                     arr = textlens_scores(flat, out)
@@ -331,6 +335,7 @@ def main():
                     torch.cuda.empty_cache()
             np.save(cache, arr)
             info["seconds"] = round(time.time() - t0, 1)
+            print(f"   {name}: {info['seconds']} s", flush=True)
         S = split_scores(arr)
         yv = np.array([x[1] for x in sets["val"]])
         hv = np.sort(S["val"][yv == 0])
