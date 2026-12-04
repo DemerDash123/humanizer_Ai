@@ -4,7 +4,7 @@ import { api, type Provider } from "../lib/api";
 import { Alert, Modal, Spinner, useToast } from "../components/ui";
 
 export default function SettingsPage() {
-  const { setMe } = useAuth();
+  const { me, setMe } = useAuth();
   const toast = useToast();
   const [p, setP] = useState<Provider | null>(null);
   const [confirm, setConfirm] = useState<"data" | "account" | null>(null);
@@ -33,7 +33,7 @@ export default function SettingsPage() {
             <dt className="text-slate-500">Status</dt><dd className={p.reachable ? "text-emerald-600" : "text-amber-600"}>{p.configured ? (p.reachable ? "Reachable" : `Not reachable (${p.status})`) : "Not configured"}</dd>
           </dl>
         )}
-        <p className="text-xs text-slate-500">The provider is configured by the server administrator in the <code>.env</code> file (<code>TEXTLENS_HUMANIZER_PROVIDER</code>, <code>TEXTLENS_HUMANIZER_MODEL</code>, and an API key for cloud providers). API keys are never shown or sent to the browser. See README → “Humanizer providers”.</p>
+        <p className="text-xs text-slate-500">The provider is configured by the server administrator in the <code>.env</code> file (<code>TEXTLENS_HUMANIZER_PROVIDER</code>, <code>TEXTLENS_HUMANIZER_MODEL</code>, and an API key for cloud providers). API keys are never shown or sent to the browser. See README → “Humanizer providers”.{me?.local && <> In the installed desktop app, put these settings in <code>%LOCALAPPDATA%\TextLens\settings.env</code> and restart TextLens.</>}</p>
       </section>
       <section className="card space-y-2 p-5">
         <h2 className="font-semibold">Privacy</h2>
@@ -45,7 +45,7 @@ export default function SettingsPage() {
         </ul>
         <div className="flex flex-wrap gap-2 pt-2">
           <button className="btn-outline text-rose-600" onClick={() => setConfirm("data")}>Delete all my documents</button>
-          <button className="btn-danger" onClick={() => setConfirm("account")}>Delete my account</button>
+          {!me?.local && <button className="btn-danger" onClick={() => setConfirm("account")}>Delete my account</button>}
         </div>
       </section>
       <section className="card space-y-2 p-5 text-sm">

@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     cookie_secure: bool = False              # set true behind HTTPS
     session_hours: int = 24 * 7
     allow_registration: bool = True
+    # Single-user desktop mode: no sign-in; one local profile is created automatically.
+    # Only for a server bound to 127.0.0.1 (requests with any other Host header are refused).
+    single_user: bool = False
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
 
     # limits

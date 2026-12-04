@@ -119,12 +119,12 @@ function Logo() {
 function UserBox({ me, dark, setDark, logout }: { me: Me; dark: boolean; setDark: (b: boolean) => void; logout: () => void }) {
   return (
     <div className="space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
-      <div className="truncate text-sm font-medium" title={me.email}>{me.name || me.email}</div>
+      {!me.local && <div className="truncate text-sm font-medium" title={me.email}>{me.name || me.email}</div>}
       <div className="flex gap-2">
         <button className="btn-outline flex-1 px-2" onClick={() => setDark(!dark)} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>
           {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}{dark ? "Light" : "Dark"}
         </button>
-        <button className="btn-outline px-2" onClick={logout} aria-label="Sign out"><LogOut className="h-4 w-4" /></button>
+        {!me.local && <button className="btn-outline px-2" onClick={logout} aria-label="Sign out"><LogOut className="h-4 w-4" /></button>}
       </div>
     </div>
   );

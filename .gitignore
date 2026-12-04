@@ -9,3 +9,5 @@ frontend/test-results/
 frontend/playwright-report/
 .pytest_cache/
 *.tsbuildinfo
+.venv
+node_modules

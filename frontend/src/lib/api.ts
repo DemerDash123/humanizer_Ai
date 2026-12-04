@@ -1,4 +1,4 @@
-export type Me = { id: string; email: string; name: string; csrf: string; training_consent: boolean };
+export type Me = { id: string; email: string; name: string; csrf: string; training_consent: boolean; local?: boolean };
 
 let csrf = "";
 export const setCsrf = (t: string) => { csrf = t; };

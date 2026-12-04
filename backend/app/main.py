@@ -43,6 +43,12 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_cr
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-CSRF-Token"])
 
 
+if settings.single_user:
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+    # No sign-in in this mode, so only accept requests addressed to this machine (blocks DNS-rebinding pages).
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+
 @app.middleware("http")
 async def access_log(request: Request, call_next):
     rid = uuid.uuid4().hex[:10]

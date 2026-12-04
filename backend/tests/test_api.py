@@ -351,3 +351,24 @@ def test_footnote_highlight_in_annotated_docx():
     z = zipfile.ZipFile(io.BytesIO(out))
     assert b'w:highlight w:val="yellow"' in z.read("word/footnotes.xml")
     assert b'w:fill="FFC56E"' in z.read("word/document.xml")
+
+
+def test_single_user_mode_opens_without_sign_in(client, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "single_user", True)
+    r = client.get("/api/auth/me")
+    assert r.status_code == 200, r.text
+    me = r.json()
+    assert me["local"] is True
+    # Same local profile on the next visit, and the CSRF protection still applies to writes.
+    assert client.get("/api/auth/me").json()["id"] == me["id"]
+    assert client.post("/api/documents/text", json={"name": "n", "text": "Some words " * 30}).status_code == 403
+    r = client.post("/api/documents/text", json={"name": "n", "text": "Some words " * 30},
+                    headers={"X-CSRF-Token": me["csrf"]})
+    assert r.status_code == 200, r.text
+    client.cookies.clear()
+    assert client.get("/api/auth/me").json()["id"] == me["id"]
+
+
+def test_single_user_mode_off_by_default(client):
+    assert client.get("/api/auth/me").status_code == 401

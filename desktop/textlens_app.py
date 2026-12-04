@@ -17,6 +17,26 @@ HOST, PORT = "127.0.0.1", 8000
 URL = f"http://{HOST}:{PORT}"
 LOG_DIR = BACKEND / "var"
 
+# Installed app (setup.exe): keep data and settings in %LOCALAPPDATA%\TextLens so updates never touch them.
+INSTALLED = (ROOT / ".installed-app").exists()
+if INSTALLED:
+    USER_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TextLens"
+    USER_DIR.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("TEXTLENS_DATA_DIR", str(USER_DIR / "data"))
+    env_file = USER_DIR / "settings.env"
+    if not env_file.exists():
+        env_file.write_text("# TextLens settings (same names as .env.example). Restart TextLens after editing.\n"
+                            "# Example: TEXTLENS_HUMANIZER_MODEL=qwen2.5:3b-instruct\n", encoding="utf-8")
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"'))
+    LOG_DIR = USER_DIR
+
+# Desktop app: one local profile, no sign-in (the server only listens on 127.0.0.1).
+os.environ.setdefault("TEXTLENS_SINGLE_USER", "true")
+
 # pythonw has no console: send output to a log file (it records request paths and status codes only, never document text).
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 if sys.stdout is None or sys.stderr is None or "pythonw" in Path(sys.executable).name.lower():
@@ -53,6 +73,26 @@ def show_error(window, msg: str) -> None:
     window.evaluate_js(f"document.getElementById('m').textContent='{safe}';document.querySelector('.s').style.display='none'")
 
 
+def pick_ollama_model() -> None:
+    """If the humanizer uses Ollama and the configured model is not installed, use one that is."""
+    try:
+        from app.config import settings
+        if settings.humanizer_provider != "ollama":
+            return
+        import json
+        with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=2) as r:
+            names = [m["name"] for m in json.load(r).get("models", [])]
+        names = [n for n in names if "embed" not in n.lower()]
+        want = settings.humanizer_model
+        if not names or want in names or f"{want}:latest" in names:
+            return
+        pref = [n for n in names if "instruct" in n.lower()] or names
+        settings.humanizer_model = pref[0]
+        print(f"humanizer: model {want!r} not installed in Ollama, using {pref[0]!r}")
+    except Exception as e:  # Ollama not running: the app shows the status on its Settings page
+        print(f"humanizer: could not query Ollama ({e.__class__.__name__})")
+
+
 def main() -> None:
     server = None
     if not healthy():
@@ -60,6 +100,7 @@ def main() -> None:
             server = "busy"
         else:
             import uvicorn
+            pick_ollama_model()
             from app.main import app
             server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_config=None, access_log=False))
             threading.Thread(target=server.run, daemon=True).start()

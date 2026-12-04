@@ -13,7 +13,7 @@ TextLens is a self-hosted web app that:
 ![Analysis view](docs/screenshots/analysis.png)
 
 ## Contents
-0. [Desktop app on Windows](#desktop-app-on-windows-recommended)
+0. [Desktop app on Windows](#windows-setup-exe-easiest)
 1. [Architecture](#architecture)
 2. [Installation](#installation)
 3. [Running](#running)
@@ -62,13 +62,21 @@ docs/                    EVALUATION.md, MODEL_SELECTION.md, screenshots
 
 Detection pipeline: extract blocks → merge short blocks into ≥40-word paragraph units → score every unit, a ≥40-word window around every sentence, and ≤600-word chunks for the document score (one batched model call) → blend sentence and paragraph evidence → apply length-specific thresholds fit on validation data → aggregate into a verdict, word shares and explanations.
 
-## Desktop app on Windows (recommended)
+## Windows setup (.exe), easiest
+
+1. Download **`TextLens-Setup-<version>.exe`** from the [Releases page](https://github.com/DemerDash123/humanizer_Ai/releases/latest).
+2. Double-click it and click through. It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\TextLens`. Python, every package and the detector model are inside, so nothing else is downloaded.
+3. Open **TextLens** from the Desktop or Start menu. It opens straight into the app, with no sign-in.
+
+Uninstall from Windows *Settings → Apps*. Your documents and settings are in `%LOCALAPPDATA%\TextLens`. Windows SmartScreen may warn because the installer is not code-signed: click *More info → Run anyway*. Build the installer yourself with `installer/build_installer.sh` (Linux, needs `nsis`).
+
+## Desktop app on Windows from source
 
 1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) (tick *Add python.exe to PATH*).
 2. Double-click **`Install TextLens App.bat`** once. It sets everything up and puts a **TextLens** icon on your Desktop and in the Start menu.
 3. Double-click the **TextLens** icon. TextLens opens in its own window, with no black console and no browser. Closing the window stops it.
 
-Everything runs on your computer. The window uses Microsoft Edge WebView2, which is built into Windows 10 and 11. Downloads (annotated PDF/Word, revised documents) go to your Downloads folder. To remove the icons, double-click `Uninstall TextLens App.bat`; to remove TextLens completely, delete the folder (your saved documents are in `backend\var`).
+The desktop app has no sign-in: it opens straight into the tool with one local profile (`TEXTLENS_SINGLE_USER=true`, set automatically). Everything runs on your computer. The window uses Microsoft Edge WebView2, which is built into Windows 10 and 11. Downloads (annotated PDF/Word, revised documents) go to your Downloads folder. To remove the icons, double-click `Uninstall TextLens App.bat`; to remove TextLens completely, delete the folder (your saved documents are in `backend\var`).
 
 ## Browser mode on Windows (double-click)
 

@@ -125,7 +125,21 @@ class LoginIn(BaseModel):
 
 
 def _me(u: User, s: DBSession):
-    return dict(id=u.id, email=u.email, name=u.name, csrf=s.csrf, training_consent=u.training_consent)
+    return dict(id=u.id, email=u.email, name=u.name, csrf=s.csrf, training_consent=u.training_consent,
+                local=settings.single_user)
+
+
+LOCAL_EMAIL = "local@textlens.local"
+
+
+def _local_user(db) -> User:
+    u = db.query(User).filter(User.email == LOCAL_EMAIL).first()
+    if u is None:
+        import secrets as _s
+        u = User(email=LOCAL_EMAIL, name="Local profile", password_hash=hash_password(_s.token_urlsafe(32)))
+        db.add(u)
+        db.commit()
+    return u
 
 
 @router.post("/auth/register")
@@ -162,7 +176,19 @@ def logout(response: Response, s: DBSession = Depends(current_session), db=Depen
 
 
 @router.get("/auth/me")
-def me(s: DBSession = Depends(current_session), u: User = Depends(current_user)):
+def me(request: Request, response: Response, db=Depends(get_db)):
+    try:
+        s = current_session(request, db)
+        u = db.get(User, s.user_id)
+        if u is None:
+            raise HTTPException(401, "Not signed in.")
+        return _me(u, s)
+    except HTTPException:
+        if not settings.single_user:
+            raise
+    # Desktop single-user mode: open straight into the app with the local profile.
+    u = _local_user(db)
+    s = create_session(db, u, response)
     return _me(u, s)
 
 
