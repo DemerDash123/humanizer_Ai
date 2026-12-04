@@ -269,6 +269,8 @@ def metrics(sets, scores, thr):
     for name, items in sets.items():
         y = np.array([x[1] for x in items])
         s = scores[name]
+        if np.isnan(s).any():          # set not scored (quick subset run)
+            continue
         r = dict(n_human=int((y == 0).sum()), n_ai=int((y == 1).sum()))
         if (y == 0).any():
             r["human_flagged"] = round(float((s[y == 0] >= thr).mean()), 4)
@@ -285,6 +287,8 @@ def metrics(sets, scores, thr):
         if name not in sets:
             continue
         g = defaultdict(list)
+        if np.isnan(scores[name]).any():
+            continue
         for (t, lab, meta), sc in zip(sets[name], scores[name]):
             g[(meta[key], lab)].append(sc)
         for (k, lab), v in sorted(g.items()):
@@ -302,6 +306,9 @@ def main():
     ap.add_argument("--cap-modern", type=int, default=1400)
     ap.add_argument("--skip-textlens", action="store_true")
     ap.add_argument("--extra", default="", help="name=path:kind:max_len,... extra (e.g. fine-tuned) models")
+    ap.add_argument("--subset", default="", help="score only these sets (quick look at slow models), e.g. "
+                    "val,modern_2026_test,claude_probe,heldout_nonnative,heldout_liang")
+    ap.add_argument("--summarize-only", action="store_true", help="never score; summarise the cached scores")
     a = ap.parse_args()
     register_extra(a.extra)
     out = Path(a.out)
@@ -330,13 +337,46 @@ def main():
     summary = {}
     models = (["textlens_current"] if not a.skip_textlens else []) + [m for m in a.models.split(",") if m]
     for name in models:
-        cache = out / f"scores_{name}.npy"
         info = {}
         t0 = time.time()
-        old = np.load(cache) if cache.exists() else None
-        if old is not None and len(old) == len(flat):
-            arr = old
+        if a.summarize_only:
+            full, sub = out / f"scores_{name}.npy", out / f"scores_{name}_subset.npy"
+            pick = full if full.exists() and len(np.load(full)) == len(flat) else sub if sub.exists() else None
+            if pick is None:
+                print(f"   {name}: no cached scores for the current sets, skipped")
+                continue
+            arr = np.load(pick)
+            if pick == sub:
+                info["subset"] = True
+        elif a.subset and name != "textlens_current":
+            keep = set(a.subset.split(",")) | {"val"}
+            cache = out / f"scores_{name}_subset.npy"
+            idx = [i for n_i, n in enumerate(names) if n in keep for i in range(bounds[n_i], bounds[n_i + 1])]
+            arr = np.load(cache) if cache.exists() and len(np.load(cache)) == len(flat) else np.full(len(flat), np.nan, np.float32)
+            todo_idx = [i for i in idx if np.isnan(arr[i])]
+            if todo_idx:
+                print(f"== scoring {name} on {len(todo_idx)} texts (subset)", flush=True)
+                try:
+                    sc = make_scorer(name, device)
+                    arr[todo_idx] = sc([flat[i] for i in todo_idx])
+                    del sc
+                except Exception as e:  # noqa: BLE001
+                    print(f"!! {name} failed: {e!r}")
+                    summary[name] = dict(error=repr(e)[:400])
+                    continue
+                np.save(cache, arr)
+                info["seconds"] = round(time.time() - t0, 1)
+            info["subset"] = sorted(keep)
+            old = arr
+            cache = None
         else:
+            cache = out / f"scores_{name}.npy"
+            old = np.load(cache) if cache.exists() else None
+        if a.summarize_only:
+            pass
+        elif old is not None and len(old) == len(flat):
+            arr = old
+        elif cache is not None:
             # sets are only ever appended: score just the new tail if a shorter cache exists
             start = len(old) if old is not None and len(old) < len(flat) else 0
             todo = flat[start:]
