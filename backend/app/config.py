@@ -49,7 +49,7 @@ class Settings(BaseSettings):
 
     # humanizer provider
     humanizer_provider: str = "ollama"       # ollama | openai | openai_compatible | anthropic | disabled
-    humanizer_model: str = "llama3.1:8b"
+    humanizer_model: str = "qwen3.5:4b"
     humanizer_base_url: str | None = None    # e.g. http://localhost:11434/v1 for Ollama
     humanizer_api_key: str | None = None     # read from env only, never returned by the API
     humanizer_timeout_s: int = 300

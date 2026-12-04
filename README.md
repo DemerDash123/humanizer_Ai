@@ -46,13 +46,19 @@ backend/
     text_utils.py        normalisation, paragraph/sentence segmentation with offsets
     features.py          stylometric / burstiness / function-word / lexical-pattern features
     ngram_lm.py          compact human-vs-AI n-gram language models (perplexity-style signal)
-    model.py             DetectorModel: n-gram LR + stylometric GBDT + LM ratios -> stacker
+    model.py             DetectorModel: n-gram LR + stylometric GBDT + LM ratios (+ neural score) -> stacker;
+                         keeps the classic stacker as an automatic fallback
+    transformer.py       optional neural detector: int8 ONNX model + tokenizer run with ONNX Runtime on
+                         the CPU (no PyTorch), long texts scored in pieces, cached
+    textnorm.py          input normalization shared by training, benchmarks and the app
     engine.py            segmentation into paragraph units and sentence windows, batched scoring,
                          length-aware thresholds, verdicts (likely AI / mixed / uncertain / likely human /
                          insufficient text / unsupported language), explanations
-    artifacts/detector.joblib   trained model (45 MB)
+    artifacts/detector.joblib   trained ensemble
+    artifacts/transformer/      neural model (model.onnx, tokenizer.json, detector.json)
   app/humanizer/
-    providers.py         provider abstraction: Ollama / OpenAI-compatible / OpenAI / Anthropic
+    providers.py         two engines (local + optional cloud): Ollama (native API, thinking off),
+                         Groq, OpenAI-compatible, OpenAI, Anthropic
     engine.py            prompts per style & intensity, chunking, protected-token verification + retry,
                          word-level diffs
   research/              dataset builder, training, calibration, tuning, evaluation, report generator
@@ -72,7 +78,7 @@ Uninstall from Windows *Settings → Apps*. Your documents and settings are in `
 
 ## Desktop app on Windows from source
 
-1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) (tick *Add python.exe to PATH*).
+1. Install **Python 3.12 or 3.13** from [python.org](https://www.python.org/downloads/) (tick *Add python.exe to PATH*).
 2. Double-click **`Install TextLens App.bat`** once. It sets everything up and puts a **TextLens** icon on your Desktop and in the Start menu.
 3. Double-click the **TextLens** icon. TextLens opens in its own window, with no black console and no browser. Closing the window stops it.
 
@@ -80,7 +86,7 @@ The desktop app has no sign-in: it opens straight into the tool with one local p
 
 ## Browser mode on Windows (double-click)
 
-1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) and tick *Add python.exe to PATH*. Node.js is not needed: the built web interface is included.
+1. Install **Python 3.12 or 3.13** from [python.org](https://www.python.org/downloads/) and tick *Add python.exe to PATH*. Node.js is not needed: the built web interface is included.
 2. Double-click **`Create Desktop Shortcut.bat`** once. It puts a **TextLens** icon on your Desktop and in the Start menu.
 3. Double-click the **TextLens** icon. The first start installs everything (a few minutes, once). Your browser then opens http://127.0.0.1:8000 by itself.
 4. Keep the black TextLens window open while you use the app. Close it to stop TextLens. Clicking the icon while TextLens is already running just opens the browser.
@@ -95,7 +101,7 @@ Requirements: **Python 3.12 or 3.13** (tested on 3.13), **Node.js 20+** (tested 
 |---|---|---|
 | Tesseract OCR | scanned PDFs and images | Ubuntu: `sudo apt install tesseract-ocr` · macOS: `brew install tesseract` · Windows: [UB Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki), then set `TEXTLENS_TESSERACT_CMD` if it is not on PATH |
 | LibreOffice | .doc/.rtf/.odt input; annotated **PDF** export of Word documents | [libreoffice.org](https://www.libreoffice.org/download/) · set `TEXTLENS_SOFFICE_PATH` on Windows if needed |
-| Ollama (or another LLM) | Humanizer | [ollama.com](https://ollama.com), then `ollama pull llama3.1:8b` |
+| Ollama (or another LLM) | Humanizer, local engine | [ollama.com](https://ollama.com), then `ollama pull qwen3.5:4b` (6–8 GB RAM, no GPU) or a larger model if you have a GPU |
 
 Without LibreOffice, Word-document PDF exports fall back to a re-rendered (less faithful) PDF and .doc/.rtf/.odt uploads are refused with an explanation. Without Tesseract, scanned pages are skipped with a warning.
 
@@ -138,20 +144,26 @@ For a server deployment, put it behind HTTPS (nginx/Caddy), set `TEXTLENS_COOKIE
 
 ## Humanizer providers
 
-Set in `.env` (see `.env.example`):
+The Humanizer has two engines, picked per rewrite on the Humanizer page:
+
+* **Local (default)** – `TEXTLENS_HUMANIZER_PROVIDER/MODEL/BASE_URL/API_KEY`. Usually Ollama on this computer: private, works offline, speed depends on your hardware.
+* **Cloud (optional)** – `TEXTLENS_HUMANIZER_CLOUD_PROVIDER/MODEL/BASE_URL/API_KEY`. Default provider `groq` with `openai/gpt-oss-120b`: a much larger open model on Groq's free tier (rate-limited per minute and per day). In the desktop app you can paste a free key from [console.groq.com/keys](https://console.groq.com/keys) on the **Settings** page; it is stored only in `%LOCALAPPDATA%\TextLens\settings.env` and never sent back to the browser.
 
 | Provider | Privacy | Setup |
 |---|---|---|
-| `ollama` (default) | Local, text stays on your machine | Install Ollama, `ollama pull llama3.1:8b`, keep Ollama running. Larger models give better rewrites. |
-| `openai_compatible` | Depends on server | `TEXTLENS_HUMANIZER_BASE_URL=http://localhost:1234/v1` (LM Studio, vLLM, llama.cpp server…) or a hosted endpoint plus `TEXTLENS_HUMANIZER_API_KEY` |
-| `openai` | Cloud | `TEXTLENS_HUMANIZER_MODEL`, `TEXTLENS_HUMANIZER_API_KEY` |
-| `anthropic` | Cloud | `TEXTLENS_HUMANIZER_MODEL=claude-opus-5-5`; key from `ANTHROPIC_API_KEY`, `ant auth login`, or `TEXTLENS_HUMANIZER_API_KEY` |
+| `ollama` (local default) | Local, text stays on your machine | Install Ollama, `ollama pull qwen3.5:4b`, keep Ollama running. TextLens calls Ollama's native API with thinking switched off and a 4K context (`TEXTLENS_HUMANIZER_NUM_CTX`) so small PCs do not run out of memory. |
+| `groq` (cloud default) | Cloud: text is sent to Groq | Free key from console.groq.com; reasoning is kept short and hidden; rate-limit replies are retried automatically |
+| `openai_compatible` | Depends on server | `..._BASE_URL=http://localhost:1234/v1` (LM Studio, vLLM, llama.cpp server…) or a hosted endpoint plus `..._API_KEY` |
+| `openai` | Cloud | `..._MODEL`, `..._API_KEY` |
+| `anthropic` | Cloud | `..._MODEL=claude-opus-5-5`; key from `ANTHROPIC_API_KEY`, `ant auth login`, or `..._API_KEY` |
 | `disabled` | — | Humanizer UI shows setup instructions |
 
-Keys are read only from the environment, never logged, never returned to the browser. **Settings** shows whether the provider is configured and reachable.
+Keys are read only from the environment or settings file, never logged, never returned to the browser. **Settings** shows whether each engine is configured and reachable. Numbers, citations, URLs, equations, acronyms and **proper names** are protected automatically; anything else can be added as keep-terms.
 
 ## Configuration
 All settings are environment variables prefixed `TEXTLENS_` (or lines in `.env`); see `.env.example` for the full list with defaults: limits (file size 25 MB, 400 pages, 120k words, 10 files per upload), OCR DPI, rate limits, worker count, database URL, cookie security.
+
+Neural detector: `TEXTLENS_NEURAL_DETECTOR=false` switches it off (classic ensemble only, e.g. on very old PCs); `TEXTLENS_NEURAL_THREADS` sets the CPU threads it may use (default: up to 4). If the model files are missing or cannot be loaded, TextLens falls back to the classic ensemble and its own thresholds automatically; **Settings → About the detector** shows which one is active.
 
 ## Testing
 
