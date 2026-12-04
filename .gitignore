@@ -5,7 +5,6 @@ __pycache__/
 backend/var/
 backend/research/data/
 node_modules/
-frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 .pytest_cache/

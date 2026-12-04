@@ -13,6 +13,7 @@ TextLens is a self-hosted web app that:
 ![Analysis view](docs/screenshots/analysis.png)
 
 ## Contents
+0. [Quick start on Windows](#quick-start-on-windows-double-click)
 1. [Architecture](#architecture)
 2. [Installation](#installation)
 3. [Running](#running)
@@ -61,6 +62,15 @@ docs/                    EVALUATION.md, MODEL_SELECTION.md, screenshots
 
 Detection pipeline: extract blocks → merge short blocks into ≥40-word paragraph units → score every unit, a ≥40-word window around every sentence, and ≤600-word chunks for the document score (one batched model call) → blend sentence and paragraph evidence → apply length-specific thresholds fit on validation data → aggregate into a verdict, word shares and explanations.
 
+## Quick start on Windows (double-click)
+
+1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) and tick *Add python.exe to PATH*. Node.js is not needed: the built web interface is included.
+2. Double-click **`Create Desktop Shortcut.bat`** once. It puts a **TextLens** icon on your Desktop and in the Start menu.
+3. Double-click the **TextLens** icon. The first start installs everything (a few minutes, once). Your browser then opens http://127.0.0.1:8000 by itself.
+4. Keep the black TextLens window open while you use the app. Close it to stop TextLens. Clicking the icon while TextLens is already running just opens the browser.
+
+You can also double-click `TextLens.bat` directly. Do not double-click `run.ps1`: Windows opens .ps1 files in Notepad.
+
 ## Installation
 
 Requirements: **Python 3.12 or 3.13** (tested on 3.13), **Node.js 20+** (tested on 22), and optionally:
@@ -97,7 +107,7 @@ The trained detector is included (`backend/app/detection/artifacts/detector.jobl
 
 ```bash
 ./run.sh            # Linux/macOS
-.\run.ps1           # Windows
+TextLens.bat        # Windows (or double-click it)
 ```
 Open http://127.0.0.1:8000, create an account, and start with **AI Detector**. Data is stored in `backend/var/` (database, encrypted files, generated secrets). **Back up `backend/var/.storage_key`** (or set `TEXTLENS_STORAGE_ENCRYPTION_KEY`): without it, stored documents cannot be decrypted.
 
