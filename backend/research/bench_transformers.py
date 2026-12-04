@@ -46,6 +46,14 @@ CANDIDATES = {
 AI_WORDS = ("ai", "machine", "generated", "fake", "llm", "gpt", "synthetic")
 
 
+def register_extra(spec: str):
+    """--extra name=path_or_hf_id:kind:max_len[,name2=...]  (e.g. a fine-tuned model saved locally)."""
+    for item in filter(None, (spec or "").split(",")):
+        name, rest = item.split("=", 1)
+        path, kind, ml = rest.rsplit(":", 2)
+        CANDIDATES[name] = (path, kind, int(ml))
+
+
 def nfkc(t: str) -> str:
     return unicodedata.normalize("NFKC", t).strip()
 
@@ -282,7 +290,9 @@ def main():
     ap.add_argument("--cap-role", type=int, default=600)
     ap.add_argument("--cap-modern", type=int, default=1400)
     ap.add_argument("--skip-textlens", action="store_true")
+    ap.add_argument("--extra", default="", help="name=path:kind:max_len,... extra (e.g. fine-tuned) models")
     a = ap.parse_args()
+    register_extra(a.extra)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     try:

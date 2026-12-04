@@ -25,7 +25,7 @@ from sklearn.metrics import roc_auc_score
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from bench_transformers import CANDIDATES, TorchScorer, nfkc  # noqa: E402
+from bench_transformers import CANDIDATES, TorchScorer, nfkc, register_extra  # noqa: E402
 
 
 def rss_mb():
@@ -141,7 +141,9 @@ def main():
     ap.add_argument("--models", required=True)
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--parity-n", type=int, default=800)
+    ap.add_argument("--extra", default="", help="name=path:kind:max_len,... extra (e.g. fine-tuned) models")
     a = ap.parse_args()
+    register_extra(a.extra)
     out = Path(a.out)
     rows = [json.loads(l) for l in open(out / "texts.jsonl")]
     rng = random.Random(0)
