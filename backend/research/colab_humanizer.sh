@@ -12,7 +12,9 @@ if ! curl -s localhost:11434/api/tags >/dev/null; then
   (OLLAMA_KEEP_ALIVE=10m nohup ollama serve > /content/ollama.log 2>&1 &)
   sleep 6
 fi
-for m in ${LOCAL_MODELS//,/ } $JUDGE; do ollama pull "$m" >/dev/null 2>&1 && echo "pulled $m" || echo "PULL FAILED $m"; done
+PULL="${LOCAL_MODELS//,/ }"
+[ -n "${GEN_ONLY:-}" ] || PULL="$PULL $JUDGE"
+for m in $PULL; do ollama pull "$m" >/dev/null 2>&1 && echo "pulled $m" || echo "PULL FAILED $m"; done
 cd "$REPO/backend"
 python research/eval_humanizer.py items --out "$OUT" 2>&1 | grep -v -i warn
 /content/tlenv/bin/python research/eval_humanizer.py gen --out "$OUT" --models "$LOCAL_MODELS" 2>&1 | grep -v -i warn
@@ -22,6 +24,7 @@ if [ -n "${GROQ_API_KEY:-}" ]; then
 else
   echo "no GROQ_API_KEY: skipping cloud models"
 fi
+if [ -n "${GEN_ONLY:-}" ]; then echo HUMANIZER_GEN_DONE; exit 0; fi
 pip install -q sentence-transformers
 python research/eval_humanizer.py score --out "$OUT" --judge "$JUDGE" 2>&1 | grep -v -i -E "warn|deprecat"
 python research/eval_humanizer.py cpu --out "$OUT" --models "$LOCAL_MODELS" 2>&1 | grep -v -i warn
