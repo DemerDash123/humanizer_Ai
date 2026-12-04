@@ -30,6 +30,8 @@ DET_INFO = {
     "jaspai_modernbert_raidmix": ("jaspai/modernbert-ai-text-detector-raid-mix", "ModernBERT-base", "MIT"),
     "ettin_68m_onnx": ("Deckard618/textdet (ettin-68m)", "Ettin 68M encoder", "MIT"),
     "ettin_150m_onnx": ("Deckard618/textdet (ettin-150m)", "Ettin 150M encoder", "MIT"),
+    "ft_logo": ("TextLens fine-tune, GPT-5.6 + Grok 4.6 held out", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
+    "ft_all": ("**TextLens fine-tune (shipped)**", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
 }
 
 
@@ -60,7 +62,7 @@ for name, r in B.items():
         continue
     L.append(" | ".join([
         f"| {title}", base, num(g(r, "test", "auc")), pct(g(r, "test", "human_flagged")), pct(g(r, "test", "ai_caught")),
-        pct(g(r, "modern_2026", "ai_caught")), pct(g(r, "claude_probe", "ai_caught")), pct(g(r, "heldout_nonnative", "human_flagged")),
+        pct(g(r, "modern_2026_test", "ai_caught")), pct(g(r, "claude_probe", "ai_caught")), pct(g(r, "heldout_nonnative", "human_flagged")),
         f"{pct(g(r, 'heldout_liang', 'human_flagged'))} / {pct(g(r, 'heldout_liang', 'ai_caught'))}",
         pct(g(r, "heldout_humanized", "ai_caught")),
         pct(mean_of(r, "ood_domain:", "ai_caught")), pct(mean_of(r, "ood_generator:", "ai_caught"))]) + " |")
@@ -70,14 +72,16 @@ L += ["", "Some candidates were trained on public corpora that overlap with part
 
 if B:
     first = next(iter(B.values()))
-    gens = sorted(k.split(":")[2] for k in first.get("sets", {}) if k.startswith("modern_2026:generator:"))
+    gens = sorted({k.split(":")[2] for r0 in B.values() for k in r0.get("sets", {}) if k.startswith("modern_2026_test:generator:")})
     if gens:
-        L += ["### 2026 chatbots, per generator (share caught at the 1% threshold)", "",
+        L += ["### 2026 chatbots, per generator (test questions; share caught at the 1% threshold)", "",
+              "For *TextLens fine-tune, GPT-5.6 + Grok 4.6 held out* those two chatbots were never seen in training, so their "
+              "columns show how the approach copes with a new chatbot.", "",
               "| Model | " + " | ".join(x.split("/")[-1] for x in gens) + " |", "|---|" + "---|" * len(gens)]
         for name, r in B.items():
             if "error" in r:
                 continue
-            cells = [pct((r["sets"].get(f"modern_2026:generator:{x}:ai") or {}).get("rate_flagged")) for x in gens]
+            cells = [pct((r["sets"].get(f"modern_2026_test:generator:{x}:ai") or {}).get("rate_flagged")) for x in gens]
             L.append(f"| {DET_INFO.get(name, (name,))[0]} | " + " | ".join(cells) + " |")
         L.append("")
 

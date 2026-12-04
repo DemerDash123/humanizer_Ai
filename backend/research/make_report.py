@@ -23,7 +23,36 @@ L += ["# Detection evaluation report", "",
       "All numbers below were produced by `backend/research/evaluate.py` running the **same code path the application uses** "
       "(`analyze_blocks`) and are rendered automatically by `make_report.py` from `backend/research/results/evaluation.json`. "
       "Nothing here was typed by hand.", "",
-      f"Model version: `{R['meta']['model_version']}` · evaluation run time: {R['meta']['seconds']} s on a 4-vCPU cloud VM (no GPU).", ""]
+      f"Model version: `{R['meta']['model_version']}` · evaluation run time: {R['meta']['seconds']} s.", ""]
+NEU = R["meta"].get("neural") or {}
+RES = Path(__file__).parent / "results"
+par = json.loads((RES / "parity.json").read_text()) if (RES / "parity.json").exists() else None
+cpu = json.loads((RES / "cpu_timing.json").read_text()) if (RES / "cpu_timing.json").exists() else None
+if NEU.get("name"):
+    L += ["## 0. What changed in version 2", "",
+          f"The detector now combines the classic ensemble (n-gram, stylometric and language-model components) with a **neural "
+          f"text classifier** (`{NEU.get('name')}`, a RoBERTa-base model fine-tuned for TextLens from "
+          "[Fakespot's AI-text detector](https://huggingface.co/fakespot-ai/roberta-base-ai-text-detection-v1) on the TextLens "
+          "training split plus AI answers from seven 2026 chatbots). It runs on the CPU as an int8 ONNX model through ONNX Runtime; "
+          "no graphics card or PyTorch is needed. A logistic stacker, fit on validation data, combines all components; if the neural "
+          "model cannot load, TextLens falls back to the classic stacker and its own thresholds.", ""]
+    rep = R["meta"].get("stacker_tf_report") or {}
+    if rep:
+        L += ["**Stacker choice (validation, grouped out-of-fold):**", "",
+              "| Stack | AUC (validation) | AI caught at 1% FPR (validation) | AUC 2026 chatbots vs human | AI caught at 1% FPR (2026 chatbots) |",
+              "|---|---|---|---|---|"]
+        for k, v in rep.items():
+            L.append(f"| {k} | {v['oof_auc_val']:.4f} | {pct(v['tpr_at_1pct_fpr_val'])} | {v['oof_auc_modern_vs_human']:.4f} | {pct(v['tpr_at_1pct_fpr_modern'])} |")
+        L.append("")
+    L += [f"Evaluation backend: {NEU.get('backend')}. "]
+    if par:
+        L[-1] += (f"For speed, the neural component was run on a GPU in full precision with the app's exact tokenization; on "
+                  f"{par['n']} test documents its scores correlate {par['corr']} with the shipped int8 CPU model "
+                  f"(mean |logit difference| {par['mean_abs_logit_diff']}, same side of zero for {pct(par['same_sign'])}).")
+    if cpu:
+        L += ["", f"**Speed on a CPU:** analysing a {cpu['words']:,}-word document (highlights and explanations included) took "
+                  f"**{cpu['seconds']} s** with the int8 neural model on {cpu['threads']} CPU threads of a Colab VM."]
+    L.append("")
 L += ["## 1. Datasets", "",
       "| Source | What it contributes | Licence |", "|---|---|---|",
       "| [M4](https://github.com/mbzuai-nlp/M4) (Wang et al., EACL 2024) | arXiv abstracts, PeerRead peer reviews, Reddit, WikiHow, Wikipedia; human text paired with output from ChatGPT, davinci-003, Cohere, FLAN-T5, BLOOMz, Dolly, LLaMA | see repository |",
@@ -108,13 +137,25 @@ L += [f"| {k} | {x['high']} | {x['low']} |" for k, x in th.items()]
 L += ["", "Documents under 80 words get *insufficient text*. Recommendation for high-stakes use (e.g. academic integrity): treat only *likely AI* on 250+ words as a reason "
       "for a conversation, never as evidence on its own, and ignore orange passages.", ""]
 L += ["## 9. Limitations and failure cases (measured)", "",
-      "* **Unseen generators.** Recall collapses on models absent from training (see `ood_generator:*`, especially BLOOMz and Dolly). Newer frontier models are not in any of these datasets, so real-world recall on current chatbots is **unknown** and likely lower than the in-distribution numbers.",
+      "* **New chatbots.** The `modern_2026:*` rows are AI answers to questions the stacker and the neural model never saw; "
+      "the chatbots themselves were in the neural model's training data. How it copes with a chatbot it has never seen was "
+      "measured separately with GPT-5.6 and Grok 4.6 held out of fine-tuning (docs/MODEL_SELECTION.md) and with the "
+      "`claude_opus_5.5_probe` texts (a model family in none of the training data, only 20 texts). Detection of future models "
+      "will drift: retrain when new chatbots appear.",
+      "* **Older unseen generators.** Recall on 2023 models absent from training is lower (see `ood_generator:*`, especially BLOOMz and Dolly).",
       "* **Unseen domains.** On creative writing (`ood_domain:*`) AI recall is low, while human text is still rarely flagged.",
       "* **Paraphrasing and humanizers.** See §6 and `heldout_humanized`; heavy paraphrasing lowers detection.",
       "* **Academic abstracts.** Human CS224N abstracts were flagged noticeably more often than other human sets (§5); short formulaic academic prose is the main false-positive risk we measured.",
       "* **Short text.** Under ~100 words scores are much less reliable; the product abstains below 80 words.",
       "* **English only.** Other languages are rejected rather than scored.",
-      "* **No neural language model.** Hugging Face was unreachable from the build environment, so transformer detectors (RoBERTa classifiers, Binoculars, Fast-DetectGPT) could not be downloaded or evaluated here. See `docs/MODEL_SELECTION.md`.", ""]
+      "* **2026 data is one domain.** The 2026-chatbot test set is ELI5-style answers whose formatting was made to look human; "
+      "other genres from 2026 chatbots are covered only by the 20 probe texts.", ""]
+if R["meta"].get("classic_thresholds"):
+    L += ["## 10. Fallback (classic ensemble only)", "",
+          "Used automatically when the neural model cannot load, or when `TEXTLENS_NEURAL_DETECTOR=false`. Its thresholds:", "",
+          "| Length (words) | AI threshold | Human threshold |", "|---|---|---|"]
+    L += [f"| {k} | {x['high']} | {x['low']} |" for k, x in R["meta"]["classic_thresholds"].items()]
+    L += ["", "Its measured performance is the version 1.0 report (git history of this file).", ""]
 OUT.parent.mkdir(exist_ok=True)
 OUT.write_text("\n".join(L), encoding="utf-8")
 print("wrote", OUT)
