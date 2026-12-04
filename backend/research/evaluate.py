@@ -13,6 +13,7 @@ import numpy as np
 from joblib import Parallel, delayed
 from sklearn.metrics import roc_auc_score
 
+import neural_research
 from common import DATA, load_corpus
 from app.detection.engine import Block, analyze_blocks, get_model
 from app.detection.text_utils import sentences, word_count
@@ -21,7 +22,13 @@ from app.services.extraction import blocks_from_plain
 OUT = Path(__file__).resolve().parent / "results"
 OUT.mkdir(exist_ok=True)
 rng = random.Random(42)
-LI = Path("/home/user/weixin-liang/chatgpt-detector-bias/Data_and_Results")
+import os
+LI = Path(os.environ.get("DATA_ROOT", "/home/user")) / "weixin-liang/chatgpt-detector-bias/Data_and_Results"
+# Research runs may score the neural component on a GPU (same tokenization/piecing as the shipped int8 model);
+# then documents run in threads of one process so they share the GPU model.
+RESEARCH_DET = neural_research.from_env()
+PAR = dict(n_jobs=3, backend="threading") if RESEARCH_DET is not None else dict(n_jobs=4)
+PERTURB_LEVELS = {0, 2, 5, 10}
 
 
 def to_blocks(text):
@@ -34,7 +41,7 @@ def run_doc(text):
 
 
 def batch(texts):
-    return Parallel(n_jobs=4, batch_size=16)(delayed(run_doc)(t) for t in texts)
+    return Parallel(batch_size=16, **PAR)(delayed(run_doc)(t) for t in texts)
 
 
 def binary_metrics(y, s, thr):
@@ -144,6 +151,16 @@ for split in ["ood_generator", "ood_domain"]:
 for split in ["heldout_nonnative", "heldout_humanized", "heldout_liang", "heldout_ai_polished", "heldout_ai_selfedit", "heldout_gptzero"]:
     recs = [r for r in corpus if r["split"] == split]
     eval_set(split, recs)
+# AI text from 2026 chatbots (questions never used for training the stacker) + a few texts by Claude Opus 5.5
+mt = DATA / "modern_test.jsonl"
+if mt.exists():
+    modern = [json.loads(l) for l in open(mt, encoding="utf-8")]
+    eval_set("modern_2026:all_seven_chatbots", modern)
+    for g in sorted({r["generator"] for r in modern}):
+        eval_set(f"modern_2026:{g}", [r for r in modern if r["generator"] == g])
+probe = Path(__file__).resolve().parent / "probe_texts.json"
+if probe.exists():
+    eval_set("claude_opus_5.5_probe", [dict(text=x["text"], label=x["label"]) for x in json.loads(probe.read_text())])
 # learner-English human docs inside the regular test split
 for dom in ["ets", "pelic", "lang8", "bawe"]:
     eval_set(f"test_human:{dom}", [r for r in test if r["domain"] == dom])
@@ -192,7 +209,7 @@ results["ablation_test_doc_auc"] = abl
 print("ablation", abl)
 
 # ------------------------------------------------------------------ 5. robustness: Ghostbuster perturbations
-pert = [json.loads(l) for l in open(DATA / "perturb.jsonl")]
+pert = [x for x in (json.loads(l) for l in open(DATA / "perturb.jsonl")) if x["level"] in PERTURB_LEVELS]
 pr = batch([x["text"] for x in pert])
 pb = defaultdict(lambda: defaultdict(list))
 for x, p in zip(pert, pr):
@@ -251,7 +268,7 @@ def run_mixed(args):
 
 
 pats = ["H-A-H", "A-H", "H-A"]
-mixed = Parallel(n_jobs=4, batch_size=8)(delayed(run_mixed)((h, a, pats[i % 3])) for i, (h, a) in enumerate(pairs))
+mixed = Parallel(batch_size=8, **PAR)(delayed(run_mixed)((h, a, pats[i % 3])) for i, (h, a) in enumerate(pairs))
 S = [x for m in mixed for x in m["sent"]]
 yt = np.array([x[0] for x in S]); sc = np.array([x[1] for x in S]); lab = np.array([x[2] for x in S]); ww = np.array([x[3] for x in S])
 flag = lab == "ai"
@@ -270,7 +287,11 @@ results["mixed_documents"] = dict(
 print("mixed", results["mixed_documents"])
 
 # pure documents: sentence-level false-flag rate in fully human test docs
-results["meta"] = dict(model_version=model.meta.get("version"), thresholds=model.meta.get("thresholds"),
-                       val_ablation=model.meta.get("ablation_val_auc"), seconds=round(time.time() - t0))
+results["meta"] = dict(model_version=model.meta.get("version"), thresholds=model.active_meta().get("thresholds"),
+                       val_ablation=model.meta.get("ablation_val_auc"), seconds=round(time.time() - t0),
+                       neural=dict(model.meta.get("neural") or {}, active=model.neural_active(),
+                                   backend=type(RESEARCH_DET).__name__ if RESEARCH_DET is not None else "int8 ONNX on CPU"),
+                       stacker_tf_report=model.meta.get("stacker_tf_report"),
+                       classic_thresholds=(model.meta.get("classic") or {}).get("thresholds"))
 json.dump(results, open(OUT / "evaluation.json", "w"), indent=1)
 print("saved", f"{time.time()-t0:.0f}s")
