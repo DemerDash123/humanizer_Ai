@@ -130,7 +130,7 @@ class TorchScorer:
         import torch
         from transformers import AutoConfig, AutoModel, AutoModelForSequenceClassification, AutoTokenizer
         self.torch, self.device, self.max_len, self.kind = torch, device, max_len, kind
-        from app.detection.transformer import normalize_text
+        from app.detection.textnorm import normalize_text
         self.norm = model_normalize_mode(hf_id)
         self._normalize = lambda t: normalize_text(t, self.norm)
         self.tok = AutoTokenizer.from_pretrained(hf_id)

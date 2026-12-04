@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 from common import DATA, load_corpus, sample_spans  # noqa: E402
-from app.detection.transformer import normalize_text  # noqa: E402
+from app.detection.textnorm import normalize_text  # noqa: E402
 
 NORMALIZE = "NFKC_WS"
 

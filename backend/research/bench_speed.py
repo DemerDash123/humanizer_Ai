@@ -113,7 +113,7 @@ class OnnxRunner:
         self.inputs = {i.name for i in self.sess.get_inputs()}
 
     def logits(self, texts):
-        from app.detection.transformer import normalize_text
+        from app.detection.textnorm import normalize_text
         encs = [self.tok.encode(normalize_text(t, self.cfg.get("normalize"))) for t in texts]
         L = max(len(e.ids) for e in encs)
         ids = np.zeros((len(encs), L), dtype=np.int64)
