@@ -34,7 +34,10 @@ class TorchDetector(tfm.TransformerDetector):
         self.tok = Tokenizer.from_file(str(d / "tokenizer.json"))
         self.tok.enable_truncation(max_length=self.max_len)
         self.tok.no_padding()
-        hf_id, kind, _ = CANDIDATES[self.cfg["name"]]
+        if self.cfg.get("kind"):
+            hf_id, kind = self.cfg["source"], self.cfg["kind"]
+        else:
+            hf_id, kind, _ = CANDIDATES[self.cfg["name"]]
         self.sc = TorchScorer(hf_id, kind, self.max_len, "cuda" if torch.cuda.is_available() else "cpu")
         self.torch = torch
         self.inputs = {"input_ids", "attention_mask"}

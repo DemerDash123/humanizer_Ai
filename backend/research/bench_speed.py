@@ -88,7 +88,7 @@ def export_int8(name, dest: Path):
     sc.tok.save_pretrained(str(dest / "_tok"))
     shutil.copy(dest / "_tok" / "tokenizer.json", dest / "tokenizer.json")
     shutil.rmtree(dest / "_tok")
-    cfg = dict(name=name, source=hf_id, max_len=max_len, output="ai_logit", ai_index=None,
+    cfg = dict(name=name, source=hf_id, kind=kind, max_len=max_len, output="ai_logit", ai_index=None,
                params_m=round(sc.n_params / 1e6, 1), normalize="NFKC")
     (dest / "detector.json").write_text(json.dumps(cfg, indent=1))
     del sc, w

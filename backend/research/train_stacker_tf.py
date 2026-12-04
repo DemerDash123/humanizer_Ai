@@ -54,6 +54,7 @@ def main():
     ap.add_argument("--tf-dir", required=True)
     ap.add_argument("--modern-weight", type=float, default=1.0, help="sample weight of 2026-chatbot spans")
     ap.add_argument("--version", default="2.0.0")
+    ap.add_argument("--force-neural", action="store_true", help="use classic+neural even if it does not win (tests)")
     a = ap.parse_args()
     t0 = time.time()
     tf_dir = Path(a.tf_dir)
@@ -99,6 +100,8 @@ def main():
     # choose: best modern recall at 1% FPR without losing more than 0.002 validation AUC vs classic
     ok = [k for k in options if report[k]["oof_auc_val"] >= report["classic"]["oof_auc_val"] - 0.002]
     best = max(ok, key=lambda k: (report[k]["tpr_at_1pct_fpr_modern"], report[k]["oof_auc_val"]))
+    if a.force_neural:
+        best = "classic+neural"
     use = options[best]
     print("chosen stack:", best, use)
     if "tf" not in use:
