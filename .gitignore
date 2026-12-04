@@ -11,3 +11,5 @@ frontend/playwright-report/
 *.tsbuildinfo
 .venv
 node_modules
+# the neural model is committed as model.onnx.partNN (GitHub's 100 MB per-file limit)
+backend/app/detection/artifacts/transformer/model.onnx

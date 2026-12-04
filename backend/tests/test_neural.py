@@ -138,3 +138,33 @@ def test_switched_off_by_setting(tiny_dir, monkeypatch):
     assert tfm.get_detector() is None
     assert tfm.status()["active"] is False
     tfm.reset_for_tests(None, tried=False)
+
+
+def test_loads_model_from_parts(tiny_dir):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "research"))
+    from split_model import split
+    a = "moreover the tapestry is pivotal and seamless"
+    want = tfm.TransformerDetector(tiny_dir, threads=1).logits([a])[0]
+    parts = split(tiny_dir, size_bytes=300)
+    (tiny_dir / "model.onnx").unlink()
+    assert len(parts) >= 2 and tfm.model_parts(tiny_dir) == parts
+    assert json.loads((tiny_dir / "detector.json").read_text())["sha256"]
+    assert tfm.TransformerDetector(tiny_dir, threads=1).logits([a])[0] == pytest.approx(want)
+
+
+def test_damaged_parts_fall_back_to_classic(tiny_dir, monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "research"))
+    from split_model import split
+    split(tiny_dir, size_bytes=300)
+    (tiny_dir / "model.onnx").unlink()
+    p = tfm.model_parts(tiny_dir)[-1]
+    p.write_bytes(p.read_bytes()[:-8])                 # truncated download / missing bytes
+    monkeypatch.setattr(tfm, "TF_DIR", tiny_dir)
+    tfm.reset_for_tests(None, tried=False)
+    assert tfm.get_detector() is None
+    assert tfm.status() == dict(active=False, reason="could not load (ValueError)")
+    tfm.reset_for_tests(None, tried=False)

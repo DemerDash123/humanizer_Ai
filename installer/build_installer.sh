@@ -29,13 +29,21 @@ find "$SP" -name "__pycache__" -type d -prune -exec rm -rf {} +
 cd "$REPO"
 git archive HEAD backend/app frontend/dist desktop scripts/windows README.md docs .env.example | tar -x -C "$STAGE/app"
 cp backend/app/detection/artifacts/detector.joblib "$STAGE/app/backend/app/detection/artifacts/"   # in case of LFS
-# neural detector (int8 ONNX + tokenizer); optional: without it TextLens uses the classic ensemble
-if [ -f backend/app/detection/artifacts/transformer/model.onnx ]; then
-  mkdir -p "$STAGE/app/backend/app/detection/artifacts/transformer"
-  cp backend/app/detection/artifacts/transformer/{model.onnx,tokenizer.json,detector.json} \
-     "$STAGE/app/backend/app/detection/artifacts/transformer/"
+# neural detector (int8 ONNX + tokenizer); optional: without it TextLens uses the classic ensemble.
+# The repo keeps the model as model.onnx.partNN (GitHub's 100 MB limit); the installer ships one joined file.
+TFD=backend/app/detection/artifacts/transformer
+STF="$STAGE/app/$TFD"
+if [ -f "$TFD/model.onnx" ] || compgen -G "$TFD/model.onnx.part[0-9]*" >/dev/null; then
+  mkdir -p "$STF"
+  rm -f "$STF"/model.onnx.part*
+  if [ -f "$TFD/model.onnx" ]; then cp "$TFD/model.onnx" "$STF/"; else cat $(ls "$TFD"/model.onnx.part[0-9]* | sort) > "$STF/model.onnx"; fi
+  cp "$TFD/tokenizer.json" "$TFD/detector.json" "$STF/"
+  WANT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sha256", ""))' "$STF/detector.json")
+  if [ -n "$WANT" ] && [ "$WANT" != "$(sha256sum "$STF/model.onnx" | cut -d' ' -f1)" ]; then
+    echo "ERROR: $TFD/model.onnx does not match the SHA-256 in detector.json (missing or damaged parts?)"; exit 1
+  fi
 else
-  echo "WARNING: no neural detector in backend/app/detection/artifacts/transformer - classic ensemble only"
+  echo "WARNING: no neural detector in $TFD - classic ensemble only"
 fi
 touch "$STAGE/app/.installed-app"
 

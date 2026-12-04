@@ -2,6 +2,8 @@
 
 The model lives in  app/detection/artifacts/transformer/  as
     model.onnx       int8-quantized classifier, inputs input_ids + attention_mask
+                     (or model.onnx.part00, .part01, ...: the GitHub repo keeps every file under 100 MB;
+                     the parts are joined in memory here, and into one file by the installer build)
     tokenizer.json   Hugging Face fast-tokenizer file
     detector.json    {"name", "source", "max_len", "output": "ai_logit" | "logits2", "ai_index", "normalize"}
 It returns one AI logit per text. The stacker in model.py combines it with the classic components.
@@ -30,6 +32,14 @@ BATCH_TOKENS = 6144        # padded tokens per ONNX call (keeps peak memory smal
 CACHE_SIZE = 20000
 
 
+def model_parts(d: Path) -> list[Path]:
+    """[model.onnx], or the model's parts in order, or [] if neither is there."""
+    f = d / "model.onnx"
+    if f.exists():
+        return [f]
+    return sorted(d.glob("model.onnx.part[0-9]*"))
+
+
 class TransformerDetector:
     def __init__(self, d: Path = TF_DIR, threads: int | None = None):
         import onnxruntime as ort
@@ -44,7 +54,18 @@ class TransformerDetector:
         so.intra_op_num_threads = threads or max(1, min(4, (os.cpu_count() or 2)))
         so.inter_op_num_threads = 1
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        self.sess = ort.InferenceSession(str(d / "model.onnx"), so, providers=["CPUExecutionProvider"])
+        parts = model_parts(d)
+        if not parts:
+            raise FileNotFoundError(str(d / "model.onnx"))
+        if parts[0].name == "model.onnx":
+            src: str | bytes = str(parts[0])
+        else:
+            src = b"".join(p.read_bytes() for p in parts)
+            want = self.cfg.get("sha256")
+            if want and hashlib.sha256(src).hexdigest() != want:
+                raise ValueError("model.onnx parts are incomplete or damaged")
+        self.sess = ort.InferenceSession(src, so, providers=["CPUExecutionProvider"])
+        del src
         self.inputs = {i.name for i in self.sess.get_inputs()}
         self._cache: OrderedDict[str, float] = OrderedDict()
         self._lock = threading.Lock()
@@ -145,7 +166,7 @@ def get_detector() -> TransformerDetector | None:
         if not settings.neural_detector:
             _state["error"] = "switched off (TEXTLENS_NEURAL_DETECTOR=false)"
             return None
-        if not (TF_DIR / "model.onnx").exists():
+        if not model_parts(TF_DIR):
             _state["error"] = "model files not installed"
             return None
         try:
