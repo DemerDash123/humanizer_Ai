@@ -13,7 +13,7 @@ TextLens is a self-hosted web app that:
 ![Analysis view](docs/screenshots/analysis.png)
 
 ## Contents
-0. [Quick start on Windows](#quick-start-on-windows-double-click)
+0. [Desktop app on Windows](#desktop-app-on-windows-recommended)
 1. [Architecture](#architecture)
 2. [Installation](#installation)
 3. [Running](#running)
@@ -62,7 +62,15 @@ docs/                    EVALUATION.md, MODEL_SELECTION.md, screenshots
 
 Detection pipeline: extract blocks → merge short blocks into ≥40-word paragraph units → score every unit, a ≥40-word window around every sentence, and ≤600-word chunks for the document score (one batched model call) → blend sentence and paragraph evidence → apply length-specific thresholds fit on validation data → aggregate into a verdict, word shares and explanations.
 
-## Quick start on Windows (double-click)
+## Desktop app on Windows (recommended)
+
+1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) (tick *Add python.exe to PATH*).
+2. Double-click **`Install TextLens App.bat`** once. It sets everything up and puts a **TextLens** icon on your Desktop and in the Start menu.
+3. Double-click the **TextLens** icon. TextLens opens in its own window, with no black console and no browser. Closing the window stops it.
+
+Everything runs on your computer. The window uses Microsoft Edge WebView2, which is built into Windows 10 and 11. Downloads (annotated PDF/Word, revised documents) go to your Downloads folder. To remove the icons, double-click `Uninstall TextLens App.bat`; to remove TextLens completely, delete the folder (your saved documents are in `backend\var`).
+
+## Browser mode on Windows (double-click)
 
 1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) and tick *Add python.exe to PATH*. Node.js is not needed: the built web interface is included.
 2. Double-click **`Create Desktop Shortcut.bat`** once. It puts a **TextLens** icon on your Desktop and in the Start menu.
