@@ -5,6 +5,7 @@ scipy==1.18.1
 scikit-learn==1.9.1
 joblib==1.6.0
 fastapi==0.165.1
+opentelemetry-api==1.45.3   # fastapi 0.165.1 breaks with opentelemetry-api 1.46.0 (Dec 2026)
 starlette==1.10.0
 uvicorn[standard]==0.55.0
 python-multipart==0.0.34
