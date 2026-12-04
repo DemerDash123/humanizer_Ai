@@ -57,7 +57,9 @@ def upload(c, name, data=None):
 def wait_analysis(c, aid, timeout=120):
     t = time.time()
     while time.time() - t < timeout:
-        r = c.get(f"/api/analyses/{aid}").json()
+        resp = c.get(f"/api/analyses/{aid}")
+        r = resp.json()
+        assert "status" in r, (resp.status_code, r, aid)
         if r["status"] in ("done", "failed"):
             return r
         time.sleep(0.3)
@@ -67,7 +69,9 @@ def wait_analysis(c, aid, timeout=120):
 def wait_revision(c, rid, timeout=60):
     t = time.time()
     while time.time() - t < timeout:
-        r = c.get(f"/api/revisions/{rid}").json()
+        resp = c.get(f"/api/revisions/{rid}")
+        r = resp.json()
+        assert "status" in r, (resp.status_code, r, rid)
         if r["status"] in ("done", "failed"):
             return r
         time.sleep(0.2)

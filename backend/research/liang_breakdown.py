@@ -9,6 +9,7 @@ import numpy as np
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "/content/bench")
 rows = [json.loads(l) for l in open(out / "texts.jsonl")]
 res = json.loads((out / "bench_results.json").read_text())
+table = {}          # model -> "set:domain:H|AI" -> {"rate": share flagged, "n": count}; saved as human_groups.json
 for name, r in res.items():
     if "error" in r:
         continue
@@ -31,5 +32,9 @@ for name, r in res.items():
         v = np.array(v, dtype=float)
         if np.isnan(v).all():
             continue
-        cells.append(f"{st}:{dom}:{'H' if lab == 0 else 'AI'} {(v >= thr).mean()*100:.1f}% (n={len(v)})")
+        key = f"{st}:{dom}:{'H' if lab == 0 else 'AI'}"
+        rate = float((v[~np.isnan(v)] >= thr).mean())
+        table.setdefault(name, {})[key] = dict(rate=round(rate, 4), n=int((~np.isnan(v)).sum()))
+        cells.append(f"{key} {rate*100:.1f}% (n={len(v)})")
     print(f"{name}: " + " | ".join(cells))
+(out / "human_groups.json").write_text(json.dumps(table, indent=1))

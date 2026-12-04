@@ -71,12 +71,23 @@ out = dict(words=words, seconds=round(dt, 1), verdict=r["verdict"], threads=2)
 print("cpu_timing", json.dumps(out)); json.dump(out, open("research/results/cpu_timing.json", "w"))
 PYEOF
 
-echo "== 5. installer"
+echo "== 5. model-selection tables (benchmark + humanizer results gathered into research/results)"
+for f in /content/bench/bench_results.json /content/bench/speed_results.json /content/bench/human_groups.json \
+         /content/hbench/humanizer_summary.json /content/hbench/humanizer_cpu.json; do
+  if [ -f "$f" ]; then cp "$f" research/results/; fi
+done
+$PY research/make_model_selection.py
+
+echo "== 6. installer"
 command -v makensis >/dev/null || (apt-get -qq update && apt-get -qq install -y nsis) >/dev/null
 cd "$REPO"
 PIP="python -m pip" bash installer/build_installer.sh
 cp installer/build/TextLens-Setup-*.exe "$OUT/"
-tar czf "$OUT/textlens-model-2.0.tgz" -C "$B" app/detection/artifacts research/results
-cp docs/EVALUATION.md "$OUT/"
+# everything the repo needs, at its repo path (the model as <=45 MB parts: GitHub's 100 MB file limit)
+$PY backend/research/split_model.py backend/app/detection/artifacts/transformer
+tar czf "$OUT/textlens-2.0-repo-files.tgz" -C "$REPO" backend/app/detection/artifacts/detector.joblib \
+    $(cd "$REPO" && ls backend/app/detection/artifacts/transformer/model.onnx.part* backend/app/detection/artifacts/transformer/*.json) \
+    backend/research/results docs/EVALUATION.md docs/MODEL_SELECTION.md
+cp docs/EVALUATION.md docs/MODEL_SELECTION.md "$OUT/"
 ls -la "$OUT"
 echo PHASE2_DONE

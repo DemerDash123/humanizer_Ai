@@ -20,6 +20,9 @@ def load(name):
 pct = lambda x: "—" if x is None else f"{x*100:.1f}%"
 num = lambda x, d=3: "—" if x is None else f"{x:.{d}f}"
 B, S, H, HC = load("bench_results.json"), load("speed_results.json"), load("humanizer_summary.json"), load("humanizer_cpu.json")
+HG = load("human_groups.json")
+_shipped = Path(__file__).resolve().parents[1] / "app" / "detection" / "artifacts" / "transformer" / "detector.json"
+SHIPPED = json.loads(_shipped.read_text()).get("name") if _shipped.exists() else None
 
 DET_INFO = {
     "textlens_current": ("TextLens 1.0 classic ensemble", "—", "this repo"),
@@ -31,8 +34,12 @@ DET_INFO = {
     "ettin_68m_onnx": ("Deckard618/textdet (ettin-68m)", "Ettin 68M encoder", "MIT"),
     "ettin_150m_onnx": ("Deckard618/textdet (ettin-150m)", "Ettin 150M encoder", "MIT"),
     "ft_logo": ("TextLens fine-tune, GPT-5.6 + Grok 4.6 held out", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
-    "ft_all": ("**TextLens fine-tune (shipped)**", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
+    "ft_all": ("TextLens fine-tune, all 2026 chatbots", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
+    "ft2_all": ("TextLens fine-tune, all 2026 chatbots + 8,000 human ML abstracts", "RoBERTa-base (from Fakespot)", "Apache-2.0"),
 }
+if SHIPPED in DET_INFO:
+    t, b, lic = DET_INFO[SHIPPED]
+    DET_INFO[SHIPPED] = (f"**{t} (shipped)**", b, lic)
 
 
 def g(r, s, k):
@@ -52,7 +59,7 @@ L += ["## Detector candidates: accuracy (document level)", "",
       "Every model was given the same documents (first 600 words). Each model's threshold was set so that **1% of the "
       "validation human documents** score above it, then applied unchanged to every set below. *Human flagged* should be low, "
       "*AI caught* high. `2026 chatbots` = AI answers from seven 2026 models (GPT-5.6, Gemini 3.7 Flash, Grok 4.6, DeepSeek V4, "
-      "Qwen 3.8 Max, GLM-5.3, Nemotron 3.5); `Claude probe` = 5 texts written for this test by Claude Opus 5.5.", "",
+      "Qwen 3.8 Max, GLM-5.3, Nemotron 3.5); `Claude probe` = 20 texts written for this test by Claude Opus 5.5.", "",
       "| Model | Base | Test AUC | Test: human flagged | Test: AI caught | 2026 chatbots caught | Claude probe caught | Non-native human flagged | Liang human/AI (flag/catch) | Humanized AI caught | Creative-writing AI caught | Unseen 2023 generators caught |",
       "|---|---|---|---|---|---|---|---|---|---|---|---|"]
 for name, r in B.items():
@@ -84,6 +91,24 @@ if B:
             cells = [pct((r["sets"].get(f"modern_2026_test:generator:{x}:ai") or {}).get("rate_flagged")) for x in gens]
             L.append(f"| {DET_INFO.get(name, (name,))[0]} | " + " | ".join(cells) + " |")
         L.append("")
+
+GROUP_NAMES = {"heldout_liang:cs224n_abstract:H": "CS224N student abstracts", "heldout_liang:college_essay:H": "College essays",
+               "heldout_liang:student_essay_us:H": "US student essays", "heldout_nonnative:toefl:H": "TOEFL essays (non-native)",
+               "test:arxiv:H": "arXiv papers (test split)", "test:essay:H": "Essays (test split)",
+               "test:bawe:H": "BAWE student writing (test split)"}
+_ORDER = ("heldout_liang", "heldout_nonnative", "heldout_gptzero", "test")
+if HG:
+    keys = sorted({k for v in HG.values() for k in v if k.endswith(":H")},
+                  key=lambda k: (_ORDER.index(k.split(":")[0]) if k.split(":")[0] in _ORDER else 9, k))
+    have = [(k, GROUP_NAMES.get(k, k[:-2].replace("heldout_", "").replace(":", ": ").replace("_", " "))) for k in keys]
+    L += ["### Human writing flagged as AI, by group (same 1% threshold)", "",
+          "The overall *human flagged* rate hides groups where a detector does much worse. These are the groups most "
+          "at risk: students, non-native writers and academic abstracts.", "",
+          "| Model | " + " | ".join(f"{t} (n={next((v[k]['n'] for v in HG.values() if k in v), '?')})" for k, t in have) + " |",
+          "|---|" + "---|" * len(have)]
+    for name, v in HG.items():
+        L.append(f"| {DET_INFO.get(name, (name,))[0]} | " + " | ".join(pct((v.get(k) or {}).get("rate")) for k, _ in have) + " |")
+    L.append("")
 
 if S:
     L += ["## Detector candidates: cost on a PC without a graphics card", "",
