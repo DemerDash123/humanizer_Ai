@@ -10,7 +10,7 @@ mkdir -p "$SRC/mbzuai-nlp" "$SRC/vivek3141" "$SRC/weixin-liang"
 echo "corpora ready"
 
 # GPU-side packages (Colab already has torch, transformers, datasets, scikit-learn)
-pip install -q onnx onnxruntime tokenizers psutil datasketch "huggingface_hub>=0.30"
+pip install -q onnx onnxruntime-gpu tokenizers psutil datasketch "huggingface_hub>=0.30"
 
 # Separate environment with TextLens's exact pinned versions, for the current model and the dataset build
 if [ ! -x /content/tlenv/bin/python ]; then
