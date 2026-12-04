@@ -102,6 +102,17 @@ def build_sets(cap_role: int, cap_modern: int, seed: int = 42):
     if probe.exists():
         for item in json.loads(probe.read_text()):
             sets["claude_probe"].append((item["text"], item["label"], dict(domain=item["genre"], generator=item["source"])))
+    # (appended last so earlier score caches stay valid) the eli5 2026 TEST questions only: fair for models
+    # fine-tuned on that dataset's train/validation questions
+    try:
+        from datasets import load_dataset
+        ds = load_dataset("mild-rgb/eli5-human-vs-ai", split="test")
+        for row in ds:
+            if row["label"] == "ai" and row["text"]:
+                sets["modern_2026_test"].append((truncate_words(row["text"], 600), 1,
+                                                 dict(domain="eli5", generator=row["model"])))
+    except Exception as e:  # noqa: BLE001
+        print("WARN modern test split unavailable:", repr(e))
     return dict(sets)
 
 
@@ -270,7 +281,7 @@ def metrics(sets, scores, thr):
             r["ai_caught_at_1pct_fpr_oracle"] = round(float((s[y == 1] > t1).mean()), 4)
         res[name] = r
     # per-domain human false positives in the test split + per generator in modern set
-    for name, key in (("test", "domain"), ("modern_2026", "generator")):
+    for name, key in (("test", "domain"), ("modern_2026", "generator"), ("modern_2026_test", "generator")):
         if name not in sets:
             continue
         g = defaultdict(list)
@@ -322,19 +333,24 @@ def main():
         cache = out / f"scores_{name}.npy"
         info = {}
         t0 = time.time()
-        if cache.exists() and len(np.load(cache)) == len(flat):
-            arr = np.load(cache)
+        old = np.load(cache) if cache.exists() else None
+        if old is not None and len(old) == len(flat):
+            arr = old
         else:
-            print(f"== scoring {name} on {len(flat)} texts", flush=True)
+            # sets are only ever appended: score just the new tail if a shorter cache exists
+            start = len(old) if old is not None and len(old) < len(flat) else 0
+            todo = flat[start:]
+            print(f"== scoring {name} on {len(todo)} texts", flush=True)
             try:
                 if name == "textlens_current":
-                    arr = textlens_scores(flat, out)
+                    new = textlens_scores(todo, out)
                 else:
                     sc = make_scorer(name, device)
                     info["params_m"] = round(sc.n_params / 1e6, 1) if sc.n_params else None
                     info["onnx_size_mb"] = getattr(sc, "size_mb", None)
-                    arr = sc(flat)
+                    new = sc(todo)
                     del sc
+                arr = np.concatenate([old[:start], new]) if start else new
             except Exception as e:  # noqa: BLE001
                 print(f"!! {name} failed: {e!r}")
                 summary[name] = dict(error=repr(e)[:400])
@@ -364,7 +380,7 @@ def main():
 
 
 def print_table(summary):
-    cols = ["test", "modern_2026", "claude_probe", "heldout_nonnative", "heldout_liang", "heldout_humanized",
+    cols = ["test", "modern_2026", "modern_2026_test", "claude_probe", "heldout_nonnative", "heldout_liang", "heldout_humanized",
             "heldout_ai_polished", "ood_domain:gpt", "ood_domain:claude", "ood_generator:bloomz", "ood_generator:dolly"]
     print("\nmodel | " + " | ".join(cols))
     for name, r in summary.items():
