@@ -55,7 +55,8 @@ backend/
                          length-aware thresholds, verdicts (likely AI / mixed / uncertain / likely human /
                          insufficient text / unsupported language), explanations
     artifacts/detector.joblib   trained ensemble
-    artifacts/transformer/      neural model (model.onnx, tokenizer.json, detector.json)
+    artifacts/transformer/      neural model (int8 model.onnx, kept in the repo as model.onnx.part00…,
+                                tokenizer.json, detector.json)
   app/humanizer/
     providers.py         two engines (local + optional cloud): Ollama (native API, thinking off),
                          Groq, OpenAI-compatible, OpenAI, Anthropic
@@ -196,6 +197,23 @@ PYTHONPATH=.. python evaluate.py && python make_report.py   # ~15 min -> docs/EV
 ```
 Uploaded user documents are **never** used for training.
 
+### The neural detector (needs a GPU; the scripts are written for Google Colab)
+
+```bash
+# in a Colab terminal, after cloning this repo to /content/tl:
+bash backend/research/colab_setup.sh                    # public corpora + TextLens environment + dataset
+python backend/research/modern_sets.py                  # 2026-chatbot answers (mild-rgb/eli5-human-vs-ai), split by question
+bash backend/research/colab_ft2.sh                      # fine-tune RoBERTa (Fakespot) on TextLens train + 2026 chatbots
+                                                        # + 8,000 human ML abstracts (~45 min on a T4)
+bash backend/research/colab_after_ft2.sh                # benchmark it against the other candidates, int8 ONNX export
+bash backend/research/colab_phase2.sh ft2_all           # stacker, full evaluation, reports, installer
+```
+`colab_phase2.sh` writes `textlens-2.0-repo-files.tgz`: the retrained `detector.joblib`, the int8 model as
+`model.onnx.part00…` (GitHub refuses files over 100 MB; `research/split_model.py` makes the parts, TextLens and the
+installer join them), the result files and the regenerated `docs/EVALUATION.md` and `docs/MODEL_SELECTION.md`.
+Unpack it at the repository root. The model choice and every candidate's numbers are in
+[docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md).
+
 ## Features
 
 Implemented and tested:
@@ -227,6 +245,7 @@ Implemented and tested:
 
 | Problem | Fix |
 |---|---|
+| Settings → *About the detector* says the classic ensemble is active | The neural model files are missing or damaged (`backend/app/detection/artifacts/transformer/`: `model.onnx` or all `model.onnx.part*` files, `tokenizer.json`, `detector.json`), or `TEXTLENS_NEURAL_DETECTOR=false`. TextLens still works, with the version 1 accuracy. |
 | `detector model could not be loaded` in the log | `backend/app/detection/artifacts/detector.joblib` missing or scikit-learn version differs from `requirements.txt`; reinstall pinned requirements or retrain. |
 | "Converting .doc files requires LibreOffice" | Install LibreOffice; on Windows set `TEXTLENS_SOFFICE_PATH`. |
 | "OCR is not available (Tesseract is not installed)" | Install Tesseract; on Windows set `TEXTLENS_TESSERACT_CMD`. |
