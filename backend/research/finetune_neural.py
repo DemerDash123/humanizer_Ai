@@ -45,11 +45,52 @@ def in_val_group(g: str, frac=0.1) -> bool:
     return int(hashlib.sha1(("ftval:" + g).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF < frac
 
 
-def build(holdout: set[str], seed=11, short_cap=None):
+ML_CATS = ("cs.CL", "cs.LG", "cs.AI", "stat.ML", "cs.CV", "cs.IR", "cs.NE")
+
+
+def _key(t: str) -> str:
+    return " ".join(t.lower().split())[:150]
+
+
+def arxiv_human(n: int, corpus) -> list[dict]:
+    """Human-written machine-learning abstracts (arXiv, 2020 or earlier: before chatbots), CC0.
+    Teaches that the *topic* (ML/NLP abstracts) is not itself a sign of AI. Deduplicated against every
+    TextLens text, including all evaluation sets, so nothing leaks into testing."""
+    if n <= 0:
+        return []
+    from datasets import load_dataset
+    seen = {_key(r["text"]) for r in corpus}
+    out = []
+    ds = load_dataset("gfissore/arxiv-abstracts-2021", split="train", streaming=True)
+    for row in ds:
+        rid = str(row.get("id") or "")
+        yymm = rid.split(".")[0] if "." in rid and rid[:4].isdigit() else ""
+        if not yymm or int(yymm[:2]) > 20:          # new-style ids only, 2020 or earlier
+            continue
+        cats = row.get("categories") or ""
+        cats = cats if isinstance(cats, str) else " ".join(cats)
+        if not any(c in cats.split() for c in ML_CATS):
+            continue
+        text = " ".join((row.get("abstract") or "").split())
+        if len(text.split()) < 60 or _key(text) in seen:
+            continue
+        seen.add(_key(text))
+        out.append(dict(text=text, label=0, group=f"arxivml:{rid}"))
+        if len(out) >= n:
+            break
+    print(f"arxiv human ML abstracts: {len(out)}", flush=True)
+    return out
+
+
+def build(holdout: set[str], seed=11, short_cap=None, n_arxiv=0):
     rng = random.Random(seed)
     corpus = load_corpus()
     modern = [json.loads(l) for l in open(DATA / "modern_train.jsonl", encoding="utf-8")]
     tr, va = [], []
+    for r in arxiv_human(n_arxiv, corpus):
+        dest = va if in_val_group(r["group"]) else tr
+        for kind, t in sample_spans(r, rng):
+            dest.append((t, 0, "arxivml", kind))
     for r in corpus:
         if r["split"] not in ("train", "val"):
             continue
@@ -133,11 +174,12 @@ def main():
     ap.add_argument("--max-len", type=int, default=512)
     ap.add_argument("--modern-weight", type=float, default=3.0, help="loss weight of 2026-chatbot spans")
     ap.add_argument("--eval-every", type=int, default=1500)
+    ap.add_argument("--arxiv-human", type=int, default=0, help="add N human ML abstracts (arXiv <=2020)")
     a = ap.parse_args()
     t0 = time.time()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     holdout = {g for g in a.holdout_gens.split(",") if g}
-    tr, va = build(holdout)
+    tr, va = build(holdout, n_arxiv=a.arxiv_human)
     print(f"train spans {len(tr)}  val spans {len(va)}  holdout {sorted(holdout)}", flush=True)
     tok = AutoTokenizer.from_pretrained(a.base)
     model = Head(a.base, a.ai_index).to(dev)
@@ -148,6 +190,7 @@ def main():
     yv = np.array([x[1] for x in va]); sv = np.array([x[2] for x in va])
     mod_mask = (sv == "modern") | ((sv == "classic") & (yv == 0))
     cls_mask = sv == "classic"
+    acad_mask = sv == "arxivml"
     best, step, rng = None, 0, random.Random(5)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -157,7 +200,12 @@ def main():
         r = dict(step=step, auc_classic=round(float(roc_auc_score(yv[cls_mask], p[cls_mask])), 4),
                  tpr1_classic=round(tpr_at_1pct(yv[cls_mask], p[cls_mask]), 4),
                  tpr1_modern=round(tpr_at_1pct(yv[mod_mask], p[mod_mask]), 4), minutes=round((time.time() - t0) / 60, 1))
-        r["score"] = round(r["tpr1_classic"] + r["tpr1_modern"], 4)
+        if acad_mask.any():
+            # share of held-out human ML abstracts above the classic 1%-FPR threshold: should stay near 1%
+            h = np.sort(p[cls_mask & (yv == 0)])
+            thr = h[int(math.ceil(0.99 * len(h))) - 1]
+            r["fpr_ml_abstracts"] = round(float((p[acad_mask] > thr).mean()), 4)
+        r["score"] = round(r["tpr1_classic"] + r["tpr1_modern"] - 2 * r.get("fpr_ml_abstracts", 0.0), 4)
         print("eval", json.dumps(r), flush=True)
         return r
 

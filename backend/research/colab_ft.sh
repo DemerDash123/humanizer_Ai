@@ -7,9 +7,11 @@ cd /content/tl/backend
 BASE="${BASE:-fakespot-ai/roberta-base-ai-text-detection-v1}"
 NAME="${NAME:-fakespot_ft}"
 HOLD="${HOLD-x-ai/grok-4.6,openai/gpt-5.6-luna-pro}"
+if [ -z "${SKIP_LOGO:-}" ]; then
 python -u research/finetune_neural.py --base "$BASE" --out "/content/ft/${NAME}_logo" --holdout-gens "$HOLD" \
-    --epochs 1 --bs 16 --eval-every 2500 2>&1 | grep --line-buffered -v -i -E "warn|deprecat"
+    --epochs 1 --bs 16 --eval-every 2500 ${ARXIV:+--arxiv-human $ARXIV} 2>&1 | grep --line-buffered -v -i -E "warn|deprecat"
 echo FT_LOGO_DONE
+fi
 python -u research/finetune_neural.py --base "$BASE" --out "/content/ft/${NAME}_all" \
-    --epochs 1 --bs 16 --eval-every 2500 2>&1 | grep --line-buffered -v -i -E "warn|deprecat"
+    --epochs 1 --bs 16 --eval-every 2500 ${ARXIV:+--arxiv-human $ARXIV} 2>&1 | grep --line-buffered -v -i -E "warn|deprecat"
 echo FT_ALL_DONE
