@@ -26,7 +26,8 @@ if INSTALLED:
     env_file = USER_DIR / "settings.env"
     if not env_file.exists():
         env_file.write_text("# TextLens settings (same names as .env.example). Restart TextLens after editing.\n"
-                            "# Local rewriting model (Ollama), e.g.: TEXTLENS_HUMANIZER_MODEL=qwen3.5:4b\n"
+                            "# Local rewriting model (Ollama). Leave unset to let TextLens pick the best installed one\n"
+                            "# for this PC's memory, or fix it, e.g.: TEXTLENS_HUMANIZER_MODEL=qwen3.5:4b\n"
                             "# The Groq cloud engine can be set up from the Settings page.\n", encoding="utf-8")
     os.environ.setdefault("TEXTLENS_SETTINGS_FILE", str(env_file))
     for line in env_file.read_text(encoding="utf-8").splitlines():
@@ -84,23 +85,21 @@ def show_error(window, msg: str) -> None:
 
 
 def pick_ollama_model() -> None:
-    """If the humanizer uses Ollama and the configured model is not installed, use one that is."""
+    """Use the best installed Ollama model for this computer's memory (a model set in settings.env is kept)."""
     try:
         from app.config import settings
         if settings.humanizer_provider != "ollama":
             return
         import json
+        from app.humanizer.local_models import choose_model, total_ram_gb
         with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=2) as r:
             names = [m["name"] for m in json.load(r).get("models", [])]
-        names = [n for n in names if "embed" not in n.lower()]
-        want = settings.humanizer_model
-        if not names or want in names or f"{want}:latest" in names:
-            return
-        ranked = ("qwen3.5:4b", "qwen3.5:2b", "phi4-mini", "qwen2.5:3b")   # best first for 6-8 GB PCs
-        pref = [n for r in ranked for n in names if n.startswith(r)] or \
-               [n for n in names if "instruct" in n.lower()] or names
-        settings.humanizer_model = pref[0]
-        print(f"humanizer: model {want!r} not installed in Ollama, using {pref[0]!r}")
+        ram = total_ram_gb()
+        pick = choose_model(names, settings.humanizer_model, "TEXTLENS_HUMANIZER_MODEL" in os.environ, ram)
+        if pick:
+            print(f"humanizer: using {pick!r} instead of {settings.humanizer_model!r} "
+                  f"(installed models: {names}; RAM: {'unknown' if ram is None else f'{ram:.1f} GB'})")
+            settings.humanizer_model = pick
     except Exception as e:  # Ollama not running: the app shows the status on its Settings page
         print(f"humanizer: could not query Ollama ({e.__class__.__name__})")
 

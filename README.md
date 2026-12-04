@@ -152,7 +152,7 @@ The Humanizer has two engines, picked per rewrite on the Humanizer page:
 
 | Provider | Privacy | Setup |
 |---|---|---|
-| `ollama` (local default) | Local, text stays on your machine | Install Ollama, `ollama pull qwen3.5:4b`, keep Ollama running. TextLens calls Ollama's native API with thinking switched off and a 4K context (`TEXTLENS_HUMANIZER_NUM_CTX`) so small PCs do not run out of memory. |
+| `ollama` (local default) | Local, text stays on your machine | Install Ollama and keep it running. With 8 GB of RAM or more: `ollama pull qwen3.5:4b` (best in our test). With less than 8 GB: `ollama pull qwen2.5:3b` (about 2.2 GB in memory, nearly the same quality). The desktop app picks the best installed model for the computer's memory unless `TEXTLENS_HUMANIZER_MODEL` is set. TextLens calls Ollama's native API with thinking switched off and a 4K context (`TEXTLENS_HUMANIZER_NUM_CTX`) so small PCs do not run out of memory. |
 | `groq` (cloud default) | Cloud: text is sent to Groq | Free key from console.groq.com; reasoning is kept short and hidden; rate-limit replies are retried automatically |
 | `openai_compatible` | Depends on server | `..._BASE_URL=http://localhost:1234/v1` (LM Studio, vLLM, llama.cpp server…) or a hosted endpoint plus `..._API_KEY` |
 | `openai` | Cloud | `..._MODEL`, `..._API_KEY` |
