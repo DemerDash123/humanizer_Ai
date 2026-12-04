@@ -32,10 +32,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 from common import DATA, load_corpus, sample_spans  # noqa: E402
+from app.detection.transformer import normalize_text  # noqa: E402
+
+NORMALIZE = "NFKC_WS"
 
 
 def nfkc(t):
-    return unicodedata.normalize("NFKC", t).strip()
+    return normalize_text(t, NORMALIZE)
 
 
 def in_val_group(g: str, frac=0.1) -> bool:
@@ -183,7 +186,8 @@ def main():
                     model.m.save_pretrained(out)
                     tok.save_pretrained(out)
                     (out / "textlens_finetune.json").write_text(json.dumps(dict(
-                        base=a.base, holdout=sorted(holdout), best=best, args=vars(a), ai_index=model.ai_index), indent=1))
+                        base=a.base, holdout=sorted(holdout), best=best, args=vars(a), ai_index=model.ai_index,
+                        normalize=NORMALIZE), indent=1))
             if step >= steps:
                 break
         epoch += 1

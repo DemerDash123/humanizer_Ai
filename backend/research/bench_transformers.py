@@ -58,6 +58,14 @@ def nfkc(t: str) -> str:
     return unicodedata.normalize("NFKC", t).strip()
 
 
+def model_normalize_mode(hf_id: str) -> str:
+    """Fine-tuned TextLens models record their training normalization; others get plain NFKC."""
+    f = Path(hf_id) / "textlens_finetune.json"
+    if f.exists():
+        return json.loads(f.read_text()).get("normalize", "NFKC")
+    return "NFKC"
+
+
 # ------------------------------------------------------------------ data
 def build_sets(cap_role: int, cap_modern: int, seed: int = 42):
     rng = random.Random(seed)
@@ -122,6 +130,9 @@ class TorchScorer:
         import torch
         from transformers import AutoConfig, AutoModel, AutoModelForSequenceClassification, AutoTokenizer
         self.torch, self.device, self.max_len, self.kind = torch, device, max_len, kind
+        from app.detection.transformer import normalize_text
+        self.norm = model_normalize_mode(hf_id)
+        self._normalize = lambda t: normalize_text(t, self.norm)
         self.tok = AutoTokenizer.from_pretrained(hf_id)
         if kind == "desklib":
             import torch.nn as nn
@@ -170,7 +181,7 @@ class TorchScorer:
         with torch.no_grad():
             for i in range(0, len(texts), bs):
                 idx = order[i:i + bs]
-                enc = self.tok([nfkc(texts[j]) for j in idx], truncation=True, max_length=self.max_len,
+                enc = self.tok([self._normalize(texts[j]) for j in idx], truncation=True, max_length=self.max_len,
                                padding=True, return_tensors="pt").to(self.device)
                 if self.kind == "desklib":
                     logit = self.model(enc["input_ids"], enc["attention_mask"]).float().squeeze(-1)

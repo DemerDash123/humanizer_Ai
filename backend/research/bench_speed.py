@@ -89,7 +89,7 @@ def export_int8(name, dest: Path):
     shutil.copy(dest / "_tok" / "tokenizer.json", dest / "tokenizer.json")
     shutil.rmtree(dest / "_tok")
     cfg = dict(name=name, source=hf_id, kind=kind, max_len=max_len, output="ai_logit", ai_index=None,
-               params_m=round(sc.n_params / 1e6, 1), normalize="NFKC")
+               params_m=round(sc.n_params / 1e6, 1), normalize=sc.norm)
     (dest / "detector.json").write_text(json.dumps(cfg, indent=1))
     del sc, w
     gc.collect()
@@ -113,7 +113,8 @@ class OnnxRunner:
         self.inputs = {i.name for i in self.sess.get_inputs()}
 
     def logits(self, texts):
-        encs = [self.tok.encode(nfkc(t) if self.cfg.get("normalize") else t) for t in texts]
+        from app.detection.transformer import normalize_text
+        encs = [self.tok.encode(normalize_text(t, self.cfg.get("normalize"))) for t in texts]
         L = max(len(e.ids) for e in encs)
         ids = np.zeros((len(encs), L), dtype=np.int64)
         am = np.zeros((len(encs), L), dtype=np.int64)
