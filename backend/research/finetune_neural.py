@@ -173,6 +173,8 @@ def main():
     ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--max-len", type=int, default=512)
     ap.add_argument("--modern-weight", type=float, default=3.0, help="loss weight of 2026-chatbot spans")
+    ap.add_argument("--human-domain-weight", default="",
+                    help="loss weights for HUMAN spans of some domains, e.g. 'essay=3' (domains a model over-flags)")
     ap.add_argument("--eval-every", type=int, default=1500)
     ap.add_argument("--arxiv-human", type=int, default=0, help="add N human ML abstracts (arXiv <=2020)")
     ap.add_argument("--select", choices=["best", "final"], default="best",
@@ -185,6 +187,7 @@ def main():
     print(f"train spans {len(tr)}  val spans {len(va)}  holdout {sorted(holdout)}", flush=True)
     tok = AutoTokenizer.from_pretrained(a.base)
     model = Head(a.base, a.ai_index).to(dev)
+    hdw = {k: float(v) for k, v in (x.split("=") for x in a.human_domain_weight.split(",") if x)}
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.01)
     steps = int(math.ceil(len(tr) / a.bs) * a.epochs)
     sch = get_linear_schedule_with_warmup(opt, int(0.06 * steps), steps)
@@ -220,7 +223,8 @@ def main():
     epoch = 0
     while step < steps:
         for ch, enc, y in batches(tr, tok, a.bs, a.max_len, rng):
-            w = torch.tensor([a.modern_weight if tr[i][2] == "modern" else 1.0 for i in ch], device=dev)
+            w = torch.tensor([a.modern_weight if tr[i][2] == "modern" else
+                              hdw.get(tr[i][4], 1.0) if tr[i][1] == 0 else 1.0 for i in ch], device=dev)
             with torch.autocast("cuda", dtype=torch.float16, enabled=dev == "cuda"):
                 lg = model(enc["input_ids"].to(dev), enc["attention_mask"].to(dev))
             loss = (torch.nn.functional.binary_cross_entropy_with_logits(lg.float(), y.to(dev), reduction="none") * w).mean()
