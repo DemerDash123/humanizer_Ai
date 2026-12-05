@@ -26,7 +26,7 @@ case "$MODEL" in ettin_*) BACKEND=ortgpu ;; esac
 
 echo "== 1. train the combined stacker ($MODEL, $BACKEND)"
 git checkout -q -- app/detection/artifacts/detector.joblib      # always start from the classic 1.x model
-TEXTLENS_RESEARCH_NEURAL="$BACKEND:$TF" $PY research/train_stacker_tf.py --tf-dir "$TF"
+TEXTLENS_RESEARCH_NEURAL="$BACKEND:$TF" $PY research/train_stacker_tf.py --tf-dir "$TF" ${STACK_ARGS---domain-fpr-cap 0.03}
 
 echo "== 2. parity: GPU research backend vs the shipped int8 model on the CPU"
 $PY - <<PYEOF

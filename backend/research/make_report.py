@@ -139,7 +139,25 @@ L += ["## 8. Operating thresholds", "",
       "Thresholds depend on text length and were fit on validation spans: **yellow / likely-AI** requires a score above the 99th percentile of human validation scores for that length "
       "(≈1% false-positive budget per span); **likely human** requires a score below both the 10th percentile of AI scores and the 95th percentile of human scores; everything between is **uncertain (orange)**.", "",
       "| Length (words) | AI threshold | Human threshold |", "|---|---|---|"]
-L += [f"| {k} | {x['high']} | {x['low']} |" for k, x in th.items()]
+L += [f"| {k} | {x['high']} | {x['low']} |" + (f" raised for *{x['raised_for_domain']}*" if x.get("raised_for_domain") else "")
+      for k, x in th.items()]
+if R["meta"].get("threshold_rule"):
+    L += ["", f"Rule used for this model: {R['meta']['threshold_rule']}."]
+fd, ca = R["meta"].get("validation_fpr_by_domain"), R["meta"].get("validation_ai_caught") or {}
+if fd:
+    wo = ca.get("without_domain_cap")
+    L += ["", "Validation spans above the *likely AI* threshold, by kind of human writing "
+          "(and the share of AI spans caught). Essays were the kind of human writing every detector variant over-flagged, "
+          "so the threshold is raised where needed to keep each kind at or below the cap:", "",
+          "| | " + " | ".join(fd) + " | all human | AI caught (validation) | AI caught (2026 chatbots) |",
+          "|---|" + "---|" * (len(fd) + 3),
+          "| shipped thresholds | " + " | ".join(pct(v) for v in fd.values()) +
+          f" | {pct(ca.get('human_overall'))} | {pct(ca.get('val'))} | {pct(ca.get('modern'))} |"]
+    if wo:
+        L.append(f"| without the cap (plain 99th percentile) | " + " | ".join(pct((wo.get("by_domain") or {}).get(d)) for d in fd) +
+                 f" | {pct(wo.get('human_overall'))} | {pct(wo.get('val'))} | {pct(wo.get('modern'))} |")
+        L.append("")
+        L.append(f"Without the cap the worst kind of human writing would have had {pct(wo.get('worst_domain'))} of its spans flagged.")
 L += ["", "Documents under 80 words get *insufficient text*. Recommendation for high-stakes use (e.g. academic integrity): treat only *likely AI* on 250+ words as a reason "
       "for a conversation, never as evidence on its own, and ignore orange passages.", ""]
 L += ["## 9. Limitations and failure cases (measured)", "",
