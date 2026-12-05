@@ -64,6 +64,9 @@ def main():
     ap.add_argument("--force-neural", action="store_true", help="use classic+neural even if it does not win (tests)")
     ap.add_argument("--modern-subset", choices=("ftval", "all"), default="ftval",
                     help="ftval: only 2026-chatbot questions held out from fine-tuning (no train/score leak)")
+    ap.add_argument("--cautious-cap", type=float, default=None,
+                    help="also store a second, stricter threshold set (TEXTLENS_DETECTOR_CAUTIOUS=true) that keeps every "
+                         "validation domain's human false-positive rate at or below this, e.g. 0.03")
     ap.add_argument("--domain-fpr-cap", type=float, default=None,
                     help="also keep the human false-positive rate of EVERY validation domain at or below this "
                          "(e.g. 0.03), not only the overall 1%%; raises the 'likely AI' threshold where needed")
@@ -127,27 +130,29 @@ def main():
     Z = DetectorModel.stack_features(comp, use)
     stacker = LogisticRegression(C=1.0, max_iter=4000).fit(Z, y, sample_weight=w)
     p = stacker.predict_proba(Z)[:, 1]
-    thr, thr_plain = {}, {}
-    for b in ("lt40", "40-100", "100-250", "250+"):
-        msk = np.array([length_bucket(x) == b for x in comp["nwords"]])
-        hum = p[msk & (y == 0) & (src == "val")]
-        ai = p[msk & (y == 1)]
-        if len(hum) < 30 or len(ai) < 30:
-            continue
-        t_high = float(np.quantile(hum, 0.99))
-        thr_plain[b] = dict(high=round(t_high, 4))
-        capped_by = None
-        if a.domain_fpr_cap is not None:
-            for d in sorted(set(dom[msk & (y == 0) & (src == "val")])):
-                hd = p[msk & (y == 0) & (src == "val") & (dom == d)]
-                if len(hd) >= 50 and float(np.quantile(hd, 1 - a.domain_fpr_cap)) > t_high:
-                    t_high, capped_by = float(np.quantile(hd, 1 - a.domain_fpr_cap)), d
-        t_low = float(min(np.quantile(ai, 0.10), np.quantile(hum, 0.95), t_high))
-        thr[b] = dict(high=round(t_high, 4), low=round(t_low, 4), n_h=int(len(hum)), n_ai=int(len(ai)))
-        if capped_by:
-            thr[b]["raised_for_domain"] = capped_by
-    print("thresholds", json.dumps(thr))
-    # human false positives (score above "high") per validation domain, and AI caught, at these thresholds
+    def make_thresholds(cap):
+        """Per length bucket. high: 99th percentile of validation human scores, raised where needed so that no
+        validation domain has more than `cap` of its human spans above it (cap=None: no per-domain limit)."""
+        out = {}
+        for b in ("lt40", "40-100", "100-250", "250+"):
+            msk = np.array([length_bucket(x) == b for x in comp["nwords"]])
+            hum = p[msk & (y == 0) & (src == "val")]
+            ai = p[msk & (y == 1)]
+            if len(hum) < 30 or len(ai) < 30:
+                continue
+            t_high, capped_by = float(np.quantile(hum, 0.99)), None
+            if cap is not None:
+                for d in sorted(set(dom[msk & (y == 0) & (src == "val")])):
+                    hd = p[msk & (y == 0) & (src == "val") & (dom == d)]
+                    if len(hd) >= 50 and float(np.quantile(hd, 1 - cap)) > t_high:
+                        t_high, capped_by = float(np.quantile(hd, 1 - cap)), d
+            t_low = float(min(np.quantile(ai, 0.10), np.quantile(hum, 0.95), t_high))
+            out[b] = dict(high=round(t_high, 4), low=round(t_low, 4), n_h=int(len(hum)), n_ai=int(len(ai)))
+            if capped_by:
+                out[b]["raised_for_domain"] = capped_by
+        return out
+
+    # human false positives (score above "high") per validation domain, and AI caught, at given thresholds
     vh = (y == 0) & (src == "val")
 
     def at(th):
@@ -155,15 +160,21 @@ def main():
         flag = p > hi
         fd = {d: round(float(flag[vh & (dom == d)].mean()), 4) for d in sorted(set(dom[vh])) if (vh & (dom == d)).sum() >= 50}
         ca = dict(val=round(float(flag[(y == 1) & (src == "val")].mean()), 4), human_overall=round(float(flag[vh].mean()), 4),
-                  modern=round(float(flag[(y == 1) & (src == "modern")].mean()), 4) if (src == "modern").any() else None)
+                  modern=round(float(flag[(y == 1) & (src == "modern")].mean()), 4) if (src == "modern").any() else None,
+                  worst_domain=max(fd.values()) if fd else None)
         return fd, ca
+
+    thr = make_thresholds(a.domain_fpr_cap)
     fpr_dom, caught = at(thr)
+    print("thresholds", json.dumps(thr))
     print("validation human flagged by domain", json.dumps(fpr_dom), "AI caught", json.dumps(caught))
-    if a.domain_fpr_cap is not None:
-        fpr_plain, caught_plain = at(thr_plain)
-        caught["without_domain_cap"] = dict(caught_plain, worst_domain=max(fpr_plain.values()) if fpr_plain else None,
-                                            by_domain=fpr_plain)
-        print("without the domain cap:", json.dumps(fpr_plain), json.dumps(caught_plain))
+    thr_cautious, cautious = None, None
+    if a.cautious_cap is not None:
+        thr_cautious = make_thresholds(a.cautious_cap)
+        fd_c, ca_c = at(thr_cautious)
+        cautious = dict(ca_c, by_domain=fd_c, cap=a.cautious_cap)
+        print("cautious thresholds", json.dumps(thr_cautious))
+        print("cautious: human flagged by domain", json.dumps(fd_c), "AI caught", json.dumps(ca_c))
 
     m.stacker_classic = m.stacker
     m.meta["classic"] = dict(stack_use=list(classic_use), thresholds=m.meta["thresholds"], version=m.meta.get("version"))
@@ -175,7 +186,8 @@ def main():
                                  (f", raised where needed so that no validation domain has more than "
                                   f"{a.domain_fpr_cap:.0%} of its human spans above it" if a.domain_fpr_cap is not None else "") +
                                  "; low = min(10th pct of AI spans incl. 2026 chatbots, 95th pct of human)",
-                  validation_fpr_by_domain=fpr_dom, validation_ai_caught=caught)
+                  validation_fpr_by_domain=fpr_dom, validation_ai_caught=caught,
+                  thresholds_cautious=thr_cautious, validation_cautious=cautious)
     m.save()
     dest = ARTIFACT_DIR / "transformer"
     dest.mkdir(parents=True, exist_ok=True)
@@ -184,7 +196,8 @@ def main():
     (Path(__file__).parent / "results").mkdir(exist_ok=True)
     (Path(__file__).parent / "results" / "stacker_tf_report.json").write_text(
         json.dumps(dict(report=report, chosen=best, thresholds=thr, domain_fpr_cap=a.domain_fpr_cap,
-                        validation_fpr_by_domain=fpr_dom, validation_ai_caught=caught), indent=1))
+                        validation_fpr_by_domain=fpr_dom, validation_ai_caught=caught,
+                        thresholds_cautious=thr_cautious, validation_cautious=cautious), indent=1))
     tfm.reset_for_tests(None, tried=False)
     print("saved", f"{time.time()-t0:.0f}s")
 

@@ -164,13 +164,15 @@ Keys are read only from the environment or settings file, never logged, never re
 ## Configuration
 All settings are environment variables prefixed `TEXTLENS_` (or lines in `.env`); see `.env.example` for the full list with defaults: limits (file size 25 MB, 400 pages, 120k words, 10 files per upload), OCR DPI, rate limits, worker count, database URL, cookie security.
 
-Neural detector: `TEXTLENS_NEURAL_DETECTOR=false` switches it off (classic ensemble only, e.g. on very old PCs); `TEXTLENS_NEURAL_THREADS` sets the CPU threads it may use (default: up to 4). If the model files are missing or cannot be loaded, TextLens falls back to the classic ensemble and its own thresholds automatically; **Settings → About the detector** shows which one is active.
+Neural detector: `TEXTLENS_NEURAL_DETECTOR=false` switches it off (classic ensemble only, e.g. on very old PCs); `TEXTLENS_NEURAL_THREADS` sets the CPU threads it may use (default: up to 4). If the model files are missing or cannot be loaded, TextLens falls back to the classic ensemble and its own thresholds automatically; **Settings → About the detector** shows which one is active. `TEXTLENS_DETECTOR_CAUTIOUS=true` uses a stricter *likely AI* threshold that keeps false alarms at or below 3% for every kind of human writing in validation (essays are the hardest); it catches clearly less AI (docs/EVALUATION.md §8). In the desktop app, put the line in `%LOCALAPPDATA%\TextLens\settings.env`.
 
 ## Testing
 
 ```bash
-cd backend && ../.venv/bin/python -m pytest -q          # 52 tests: extraction, OCR, detection, API, exports,
-                                                        # humanizer (stub providers), auth, CSRF, rate limits,
+cd backend && ../.venv/bin/python -m pytest -q          # 74 tests: extraction, OCR, detection, neural detector
+                                                        # (tiny ONNX model, parts, fallback), API, exports,
+                                                        # humanizer (stub providers, local + cloud engines,
+                                                        # model choice by RAM), auth, CSRF, rate limits,
                                                         # isolation between users, encryption at rest,
                                                         # deletion, restart recovery
 cd frontend && npx playwright test                       # end-to-end in Chrome: full workflow, downloads,
@@ -235,8 +237,7 @@ Implemented and tested:
 * **Detector generalisation** (measured, see EVALUATION.md): strong on generators and domains in the training data, weak on unseen generators (e.g. BLOOMz, Dolly) and unseen domains (creative writing). Current frontier chatbots are not represented in the public datasets used, so real-world recall on them is unknown.
 * **False positives** concentrate in short, formulaic academic prose (e.g. human CS224N abstracts).
 * **English only.**
-* **No neural language model** in the detector: transformer detectors could not be downloaded or evaluated in the build environment (Hugging Face blocked). The architecture allows adding one; see MODEL_SELECTION.md.
-* **Humanizer quality was not measured with a real LLM** (none was available during the build). The pipeline was tested with stub providers. Output quality depends on the model you configure.
+* **Humanizer quality** was measured for the four local models on 50 rewrites each, with an LLM judge (MODEL_SELECTION.md). The judge's scores sit near the top of its 1–5 scale, so they separate the models only coarsely; the facts-kept and added-claims checks are the sharper measures. The cloud engine (Groq) was not measured.
 * PDF inputs cannot be re-written in place; Humanizer exports for PDFs are new DOCX/PDF/TXT files. Annotated PDF highlighting depends on the PDF's text layer (OCR pages use OCR word boxes).
 * DOCX headers/footers and Word comments are not analysed. Footnotes and endnotes are analysed and highlighted in the annotated DOCX.
 * Rate limits and the job queue are in-process (single server process).

@@ -18,7 +18,7 @@ for M in "$@"; do
   [ -f "$TF/model.onnx" ] || { echo "skip $M: no int8 model"; continue; }
   echo "== $M: stacker"
   git checkout -q -- app/detection/artifacts/detector.joblib
-  TEXTLENS_RESEARCH_NEURAL="torch:$TF" $PY research/train_stacker_tf.py --tf-dir "$TF" ${STACK_ARGS---domain-fpr-cap 0.03} 2>&1 | grep -v -i -E "warn|deprecat"
+  TEXTLENS_RESEARCH_NEURAL="torch:$TF" $PY research/train_stacker_tf.py --tf-dir "$TF" ${STACK_ARGS---cautious-cap 0.03} 2>&1 | grep -v -i -E "warn|deprecat"
   cp app/detection/artifacts/detector.joblib "/content/stack_$M.joblib"
   echo "== $M: system check"
   TEXTLENS_RESEARCH_NEURAL="torch:$TF" $PY research/quick_system_check.py "$M" 2>&1 | grep -v -i -E "warn|deprecat"

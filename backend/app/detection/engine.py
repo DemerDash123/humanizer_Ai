@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..config import settings
 from .features import DENSE_NAMES, explain_signals
 from .model import DetectorModel, word_vec
 from .text_utils import is_probably_english, normalize_for_model, sentences, word_count
@@ -45,7 +46,8 @@ def bucket(n):
 
 
 def thresholds(model, nwords):
-    thr = model.active_meta()["thresholds"]
+    meta = model.active_meta()
+    thr = meta.get("thresholds_cautious") if settings.detector_cautious and meta.get("thresholds_cautious") else meta["thresholds"]
     b = bucket(nwords)
     if b not in thr:
         b = "40-100" if b == "lt40" else b

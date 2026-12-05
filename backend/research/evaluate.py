@@ -295,6 +295,8 @@ results["meta"] = dict(model_version=model.meta.get("version"), thresholds=model
                        classic_thresholds=(model.meta.get("classic") or {}).get("thresholds"),
                        threshold_rule=model.meta.get("threshold_rule"),
                        validation_fpr_by_domain=model.meta.get("validation_fpr_by_domain"),
-                       validation_ai_caught=model.meta.get("validation_ai_caught"))
+                       validation_ai_caught=model.meta.get("validation_ai_caught"),
+                       thresholds_cautious=model.meta.get("thresholds_cautious"),
+                       validation_cautious=model.meta.get("validation_cautious"))
 json.dump(results, open(OUT / "evaluation.json", "w"), indent=1)
 print("saved", f"{time.time()-t0:.0f}s")

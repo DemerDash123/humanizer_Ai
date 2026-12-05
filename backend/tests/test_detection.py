@@ -58,3 +58,18 @@ def test_headings_not_scored():
     bl = [Block("h", "Introduction", "heading")] + blocks(S[0]["human"])
     r = analyze_blocks(bl)
     assert all(s["block_id"] != "h" for s in r["sentences"])
+
+
+def test_cautious_thresholds_are_used_only_when_asked(monkeypatch):
+    """TEXTLENS_DETECTOR_CAUTIOUS switches to the stricter stored thresholds; without them nothing changes."""
+    from app.config import settings
+    from app.detection import engine
+    m = engine.get_model()
+    normal = engine.thresholds(m, 300)
+    strict = {b: dict(t, high=min(0.9999, t["high"] + 0.01)) for b, t in m.active_meta()["thresholds"].items()}
+    monkeypatch.setitem(m.meta, "thresholds_cautious", strict)
+    assert engine.thresholds(m, 300) == normal                       # off by default
+    monkeypatch.setattr(settings, "detector_cautious", True)
+    assert engine.thresholds(m, 300)["high"] > normal["high"]
+    monkeypatch.setitem(m.meta, "thresholds_cautious", None)
+    assert engine.thresholds(m, 300) == normal                       # model without a cautious set

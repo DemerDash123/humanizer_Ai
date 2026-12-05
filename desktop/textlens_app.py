@@ -28,7 +28,8 @@ if INSTALLED:
         env_file.write_text("# TextLens settings (same names as .env.example). Restart TextLens after editing.\n"
                             "# Local rewriting model (Ollama). Leave unset to let TextLens pick the best installed one\n"
                             "# for this PC's memory, or fix it, e.g.: TEXTLENS_HUMANIZER_MODEL=qwen3.5:4b\n"
-                            "# The Groq cloud engine can be set up from the Settings page.\n", encoding="utf-8")
+                            "# The Groq cloud engine can be set up from the Settings page.\n"
+                            "# Fewer false alarms on essays (catches less AI): TEXTLENS_DETECTOR_CAUTIOUS=true\n", encoding="utf-8")
     os.environ.setdefault("TEXTLENS_SETTINGS_FILE", str(env_file))
     for line in env_file.read_text(encoding="utf-8").splitlines():
         line = line.strip()

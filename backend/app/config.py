@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     # neural (transformer) detector, run with ONNX Runtime on the CPU; false = classic ensemble only
     neural_detector: bool = True
     neural_threads: int = 0                  # 0 = automatic (up to 4 CPU threads)
+    detector_cautious: bool = False          # stricter 'likely AI' bar: no kind of human writing in validation (e.g. essays)
+                                             # above 3% false alarms; catches clearly less AI (docs/EVALUATION.md section 8)
 
     # rate limits (requests per minute per user / ip)
     rate_auth_per_min: int = 10

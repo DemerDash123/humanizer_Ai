@@ -43,11 +43,12 @@ This document records what was considered for the detector and the Humanizer, wh
    and it is the shipped model (`ft3_all`). On its own, at the same 1% threshold, it flags 3.4% of human CS224N abstracts
    (TextLens 1.0: 11.7%), 10.0% of human college essays (1.0: 0%) and 1.2% of TOEFL essays (same as 1.0), and catches
    99% of the 2026 test answers.
-5. **The thresholds now cap false alarms per kind of writing.** A logistic stacker fit on validation data combines the
-   neural score with the classic n-gram, stylometric and language-model components. Its *likely AI* threshold keeps
-   the overall 1% false-positive budget on validation human text **and** is raised where needed so that no kind of human
-   writing in validation (essays, news, abstracts, learner English, …) has more than 3% of its spans flagged. This costs
-   some recall; EVALUATION.md §8 shows the rates with and without the cap, and §5 the whole pipeline on the college essays.
+5. **Thresholds.** On validation the neural score on its own caught far more 2026-chatbot text than any combination
+   with the classic components (which score those answers as human), so the shipped stacker uses the neural score with a
+   length term; the classic ensemble stays as the fallback. Its *likely AI* threshold keeps the overall 1% false-positive
+   budget on validation human text. Capping false alarms for every kind of human writing at 3% as well (essays need it)
+   cost a lot of recall on validation, so it is an option rather than the default: `TEXTLENS_DETECTOR_CAUTIOUS=true`
+   switches to that stricter threshold set. EVALUATION.md §8 shows both, and §5 the whole pipeline on the college essays.
 
 ## Humanizer
 

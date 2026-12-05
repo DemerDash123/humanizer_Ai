@@ -153,20 +153,25 @@ L += [f"| {k} | {x['high']} | {x['low']} |" + (f" raised for *{x['raised_for_dom
 if R["meta"].get("threshold_rule"):
     L += ["", f"Rule used for this model: {R['meta']['threshold_rule']}."]
 fd, ca = R["meta"].get("validation_fpr_by_domain"), R["meta"].get("validation_ai_caught") or {}
+cv = R["meta"].get("validation_cautious")
 if fd:
-    wo = ca.get("without_domain_cap")
-    L += ["", "Validation spans above the *likely AI* threshold, by kind of human writing "
-          "(and the share of AI spans caught). Essays were the kind of human writing every detector variant over-flagged, "
-          "so the threshold is raised where needed to keep each kind at or below the cap:", "",
-          "| | " + " | ".join(fd) + " | all human | AI caught (validation) | AI caught (2026 chatbots) |",
+    intro = ("Validation spans above the *likely AI* threshold, by kind of human writing, and the share of AI spans caught. "
+             "Essays are the kind of human writing every detector variant over-flags.")
+    if cv:
+        intro += (" Setting `TEXTLENS_DETECTOR_CAUTIOUS=true` switches to a second threshold set, raised where needed so that "
+                  f"no kind of human writing in validation has more than {pct(cv.get('cap'))} of its spans flagged; "
+                  "it catches clearly less AI.")
+    L += ["", intro, "",
+          "| Thresholds | " + " | ".join(fd) + " | all human | AI caught (validation) | AI caught (2026 chatbots) |",
           "|---|" + "---|" * (len(fd) + 3),
-          "| shipped thresholds | " + " | ".join(pct(v) for v in fd.values()) +
+          "| standard (default) | " + " | ".join(pct(v) for v in fd.values()) +
           f" | {pct(ca.get('human_overall'))} | {pct(ca.get('val'))} | {pct(ca.get('modern'))} |"]
-    if wo:
-        L.append(f"| without the cap (plain 99th percentile) | " + " | ".join(pct((wo.get("by_domain") or {}).get(d)) for d in fd) +
-                 f" | {pct(wo.get('human_overall'))} | {pct(wo.get('val'))} | {pct(wo.get('modern'))} |")
-        L.append("")
-        L.append(f"Without the cap the worst kind of human writing would have had {pct(wo.get('worst_domain'))} of its spans flagged.")
+    if cv:
+        L.append("| cautious | " + " | ".join(pct((cv.get("by_domain") or {}).get(d)) for d in fd) +
+                 f" | {pct(cv.get('human_overall'))} | {pct(cv.get('val'))} | {pct(cv.get('modern'))} |")
+        tc = R["meta"].get("thresholds_cautious") or {}
+        if tc:
+            L += ["", "Cautious thresholds: " + ", ".join(f"{k}: {x['high']}" for k, x in tc.items()) + " (AI threshold by length)."]
 L += ["", "Documents under 80 words get *insufficient text*. Recommendation for high-stakes use (e.g. academic integrity): treat only *likely AI* on 250+ words as a reason "
       "for a conversation, never as evidence on its own, and ignore orange passages.", ""]
 def student_line():
@@ -176,8 +181,9 @@ def student_line():
         return pct(lb[k].get("TextLens (ours) flag rate")) if k else "—"
     return ("* **Student writing.** Human college essays were flagged as AI or mixed " + rate("CollegeEssay_real") +
             " of the time, human CS224N abstracts " + rate("CS224N_real") + ", TOEFL essays " + rate("TOEFL_real") +
-            " (§5). Essays are the kind of human writing every detector variant over-flags, which is why the *likely AI* "
-            "threshold is capped per kind of writing (§8). A flag on a student's essay is a reason for a conversation, never proof.")
+            " (§5). Essays are the kind of human writing every detector variant over-flags; `TEXTLENS_DETECTOR_CAUTIOUS=true` "
+            "caps false alarms per kind of writing at a clear cost in recall (§8). A flag on a student's essay is a reason for a "
+            "conversation, never proof.")
 
 
 L += ["## 9. Limitations and failure cases (measured)", "",
