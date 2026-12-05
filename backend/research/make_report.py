@@ -31,6 +31,8 @@ cpu = json.loads((RES / "cpu_timing.json").read_text()) if (RES / "cpu_timing.js
 _tfj = Path(__file__).resolve().parents[1] / "app" / "detection" / "artifacts" / "transformer" / "detector.json"
 TRAIN = (json.loads(_tfj.read_text()).get("training") or {}) if _tfj.exists() else {}
 n_abs = TRAIN.get("human_ml_abstracts") or 0
+_rep = RES / "stacker_tf_report.json"
+CHOSEN = json.loads(_rep.read_text()).get("chosen") if _rep.exists() else None
 if NEU.get("name"):
     L += ["## 0. What changed in version 2", "",
           f"The detector now combines the classic ensemble (n-gram, stylometric and language-model components) with a **neural "
@@ -40,15 +42,22 @@ if NEU.get("name"):
           (f", and {n_abs:,} human-written machine-learning abstracts from arXiv (2020 or earlier) so that an academic topic "
            "on its own is not taken as a sign of AI" if n_abs else "") +
           "). It runs on the CPU as an int8 ONNX model through ONNX Runtime; "
-          "no graphics card or PyTorch is needed. A logistic stacker, fit on validation data, combines all components; if the neural "
-          "model cannot load, TextLens falls back to the classic stacker and its own thresholds.", ""]
+          "no graphics card or PyTorch is needed. " +
+          ("On validation, the neural score on its own caught far more 2026-chatbot text than any combination with the classic "
+           "components (they score those answers as human), so the shipped stacker uses the neural score with a length term; "
+           "the classic ensemble is kept, with its own thresholds, as the fallback when the neural model cannot load."
+           if CHOSEN == "neural_only" else
+           "A logistic stacker, fit on validation data, combines all components; if the neural model cannot load, TextLens "
+           "falls back to the classic stacker and its own thresholds."), ""]
     rep = R["meta"].get("stacker_tf_report") or {}
     if rep:
         L += ["**Stacker choice (validation, grouped out-of-fold):**", "",
               "| Stack | AUC (validation) | AI caught at 1% FPR (validation) | AUC 2026 chatbots vs human | AI caught at 1% FPR (2026 chatbots) |",
               "|---|---|---|---|---|"]
         for k, v in rep.items():
-            L.append(f"| {k} | {v['oof_auc_val']:.4f} | {pct(v['tpr_at_1pct_fpr_val'])} | {v['oof_auc_modern_vs_human']:.4f} | {pct(v['tpr_at_1pct_fpr_modern'])} |")
+            L.append(f"| {k}{' **(shipped)**' if k == CHOSEN else ''} | {v['oof_auc_val']:.4f} | {pct(v['tpr_at_1pct_fpr_val'])} | "
+                     f"{v['oof_auc_modern_vs_human']:.4f} | {pct(v['tpr_at_1pct_fpr_modern'])} |")
+        L += ["", "Rule: the stack with the best 2026-chatbot recall that loses at most 0.002 validation AUC against the classic stack."]
         L.append("")
     L += [f"Evaluation backend: {NEU.get('backend')}. "]
     if par:
@@ -160,6 +169,17 @@ if fd:
         L.append(f"Without the cap the worst kind of human writing would have had {pct(wo.get('worst_domain'))} of its spans flagged.")
 L += ["", "Documents under 80 words get *insufficient text*. Recommendation for high-stakes use (e.g. academic integrity): treat only *likely AI* on 250+ words as a reason "
       "for a conversation, never as evidence on its own, and ignore orange passages.", ""]
+def student_line():
+    lb = R.get("liang_baselines") or {}
+    def rate(tag):
+        k = next((k for k in lb if tag in k), None)
+        return pct(lb[k].get("TextLens (ours) flag rate")) if k else "—"
+    return ("* **Student writing.** Human college essays were flagged as AI or mixed " + rate("CollegeEssay_real") +
+            " of the time, human CS224N abstracts " + rate("CS224N_real") + ", TOEFL essays " + rate("TOEFL_real") +
+            " (§5). Essays are the kind of human writing every detector variant over-flags, which is why the *likely AI* "
+            "threshold is capped per kind of writing (§8). A flag on a student's essay is a reason for a conversation, never proof.")
+
+
 L += ["## 9. Limitations and failure cases (measured)", "",
       "* **New chatbots.** The `modern_2026:*` rows are AI answers to questions the stacker and the neural model never saw; "
       "the chatbots themselves were in the neural model's training data. How it copes with a chatbot it has never seen was "
@@ -169,7 +189,7 @@ L += ["## 9. Limitations and failure cases (measured)", "",
       "* **Older unseen generators.** Recall on 2023 models absent from training is lower (see `ood_generator:*`, especially BLOOMz and Dolly).",
       "* **Unseen domains.** On creative writing (`ood_domain:*`) AI recall is low, while human text is still rarely flagged.",
       "* **Paraphrasing and humanizers.** See §6 and `heldout_humanized`; heavy paraphrasing lowers detection.",
-      "* **Academic abstracts.** Human CS224N abstracts were flagged noticeably more often than other human sets (§5); short formulaic academic prose is the main false-positive risk we measured.",
+      student_line(),
       "* **Short text.** Under ~100 words scores are much less reliable; the product abstains below 80 words.",
       "* **English only.** Other languages are rejected rather than scored.",
       "* **2026 data is one domain.** The 2026-chatbot test set is ELI5-style answers whose formatting was made to look human; "
