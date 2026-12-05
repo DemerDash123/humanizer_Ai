@@ -115,6 +115,77 @@ if HG:
         L.append(f"| {DET_INFO.get(name, (name,))[0]} | " + " | ".join(pct((v.get(k) or {}).get("rate")) for k, _ in have) + " |")
     L.append("")
 
+# Candidates from the first Colab session: its result files were lost when Colab reset the VM, so their rows come
+# from the summaries that session printed (research/results/colab_log_2026-12-04.md; same documents, same threshold rule).
+LOG = RES / "colab_log_2026-12-04.md"
+
+
+def parse_log():
+    import re
+    blocks = re.findall(r"```\n(.*?)```", LOG.read_text(encoding="utf-8"), re.S)
+    doc = [ln for ln in blocks[0].splitlines() if ln.strip()]
+    head = [h.strip() for h in doc[0].split("|")]
+    rows = {c[0]: dict(zip(head[1:], c[1:])) for c in ([x.strip() for x in ln.split("|")] for ln in doc[1:])}
+    groups = {}
+    for ln in blocks[1].splitlines():
+        name, _, rest = ln.partition(": ")
+        for item in rest.split(" | "):
+            m = re.match(r"(\S+) ([\d.]+)% \(n=(\d+)\)", item.strip())
+            if m:
+                groups.setdefault(name, {})[m.group(1)] = (float(m.group(2)), int(m.group(3)))
+    return rows, groups
+
+
+def cell(v):
+    v = (v or "-").replace("auc ", "").replace("H ", "").replace("AI ", "").strip()
+    return "—" if v == "-" else v.replace(" ", " · ")
+
+
+if LOG.exists():
+    LR, LG = parse_log()
+    old_rows = [m for m in LR if m not in B]
+    if old_rows:
+        cols = [("test", "Test: AUC · human flagged · AI caught"), ("modern_2026_test", "2026 chatbots (test questions)"),
+                ("claude_probe", "Claude probe"), ("heldout_nonnative", "TOEFL human flagged"),
+                ("heldout_liang", "Liang: AUC · human · AI"), ("heldout_humanized", "Humanized AI"),
+                ("heldout_ai_polished", "AI-polished human text"), ("ood_domain:gpt", "Stories, GPT"),
+                ("ood_domain:claude", "Stories, Claude"), ("ood_generator:bloomz", "BLOOMz"), ("ood_generator:dolly", "Dolly")]
+        same = ""
+        if "textlens_current" in LR and "textlens_current" in B:
+            def as_logged(st):          # the current result for one set, written the way the log prints it
+                x = B["textlens_current"].get("sets", {}).get(st) or {}
+                if x.get("auc") is not None:
+                    return f"auc {x['auc']:.3f} H {x['human_flagged']*100:.1f}% AI {x['ai_caught']*100:.1f}%"
+                if x.get("ai_caught") is not None:
+                    return f"AI {x['ai_caught']*100:.1f}%"
+                return f"H {x['human_flagged']*100:.1f}%" if x.get("human_flagged") is not None else "-"
+            diff = [k for k, v in LR["textlens_current"].items() if as_logged(k) != v]
+            same = (" TextLens 1.0 was measured again in the final session and came out identical on all "
+                    f"{len(LR['textlens_current'])} sets, so the two sessions are comparable." if not diff else
+                    " TextLens 1.0 was measured again in the final session; it differs on " + ", ".join(diff) +
+                    ", so compare across the two sessions with care.")
+        L += ["### Candidates measured in the first Colab session", "",
+              "The off-the-shelf detectors and the first fine-tunes were measured in an earlier Colab session. Its result files "
+              "were lost when Colab reset the VM overnight, so these rows are the summaries that session printed "
+              "([research/results/colab_log_2026-12-04.md](../backend/research/results/colab_log_2026-12-04.md)): same documents, "
+              "same 1%-of-validation-humans threshold rule." + same, "",
+              "| Model | " + " | ".join(t for _, t in cols) + " |", "|---|" + "---|" * len(cols)]
+        for m in LR:
+            if m in old_rows or m == "textlens_current":
+                L.append(f"| {DET_INFO.get(m, (m,))[0]} | " + " | ".join(cell(LR[m].get(k)) for k, _ in cols) + " |")
+        gk = [("heldout_liang:cs224n_abstract:H", "CS224N student abstracts"), ("heldout_liang:college_essay:H", "College essays"),
+              ("heldout_liang:student_essay_us:H", "US student essays"), ("heldout_nonnative:toefl:H", "TOEFL essays"),
+              ("heldout_gptzero:gptzero_set:H", "GPTZero set, human"), ("test:essay:H", "Essays (test split)")]
+        gm = [m for m in LG if m not in HG or m == "textlens_current"]
+        if gm:
+            L += ["", "Human writing flagged, by group, in that session:", "",
+                  "| Model | " + " | ".join(f"{t} (n={next((LG[m][k][1] for m in LG if k in LG[m]), '?')})" for k, t in gk) + " |",
+                  "|---|" + "---|" * len(gk)]
+            for m in gm:
+                L.append(f"| {DET_INFO.get(m, (m,))[0]} | " + " | ".join(
+                    f"{LG[m][k][0]:.1f}%" if k in LG[m] else "—" for k, _ in gk) + " |")
+        L.append("")
+
 if S:
     L += ["## Detector candidates: cost on a PC without a graphics card", "",
           "int8 ONNX models run with ONNX Runtime on **2 CPU threads** (Colab CPU), the way TextLens runs them. "
