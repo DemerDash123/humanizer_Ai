@@ -14,9 +14,15 @@ cd "$REPO" && git pull -q
 # TextLens's pinned packages + Colab's GPU torch/transformers/onnxruntime-gpu/tokenizers
 if ! /content/tlgpu/bin/python -c "import sklearn, torch, tokenizers, onnxruntime, fastapi" 2>/dev/null; then
   rm -rf /content/tlgpu
-  uv venv -q --system-site-packages /content/tlgpu
   grep -v -E '^(onnxruntime|tokenizers)' "$B/requirements.txt" > /tmp/req_gpu.txt
-  uv pip install -q --python /content/tlgpu/bin/python -r /tmp/req_gpu.txt datasketch
+  if python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+    uv venv -q --system-site-packages /content/tlgpu            # reuse the VM's GPU torch/transformers
+    uv pip install -q --python /content/tlgpu/bin/python -r /tmp/req_gpu.txt datasketch
+  else                                                          # older system Python (e.g. Kaggle): own 3.12 + GPU torch
+    uv venv -q --python 3.12 /content/tlgpu
+    uv pip install -q --python /content/tlgpu/bin/python -r /tmp/req_gpu.txt datasketch torch transformers \
+        onnxruntime-gpu tokenizers onnx
+  fi
 fi
 PY=/content/tlgpu/bin/python
 cd "$B"
@@ -79,10 +85,13 @@ done
 $PY research/make_model_selection.py
 
 echo "== 6. installer"
-command -v makensis >/dev/null || (apt-get -qq update && apt-get -qq install -y nsis) >/dev/null
+command -v makensis >/dev/null || (apt-get -qq update && apt-get -qq install -y nsis) >/dev/null || true
 cd "$REPO"
-PIP="python -m pip" bash installer/build_installer.sh
-cp installer/build/TextLens-Setup-*.exe "$OUT/"
+if command -v makensis >/dev/null && PIP="python -m pip" bash installer/build_installer.sh; then
+  cp installer/build/TextLens-Setup-*.exe "$OUT/"
+else
+  echo "INSTALLER NOT BUILT (no makensis or the build failed); everything else continues"
+fi
 # everything the repo needs, at its repo path (the model as <=45 MB parts: GitHub's 100 MB file limit)
 $PY backend/research/split_model.py backend/app/detection/artifacts/transformer
 tar czf "$OUT/textlens-2.0-repo-files.tgz" -C "$REPO" backend/app/detection/artifacts/detector.joblib \

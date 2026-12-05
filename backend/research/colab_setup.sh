@@ -17,7 +17,7 @@ pip install -q onnx onnxruntime-gpu tokenizers psutil datasketch "huggingface_hu
 if ! /content/tlenv/bin/python -c "import sklearn, datasketch, fastapi" 2>/dev/null; then
   rm -rf /content/tlenv   # remove a half-made environment from an earlier failed attempt
   pip install -q uv
-  uv venv -q /content/tlenv
+  uv venv -q --python 3.12 /content/tlenv      # TextLens's pins need Python 3.12+; uv fetches it if the VM has an older one
   uv pip install -q --python /content/tlenv/bin/python -r "$REPO/backend/requirements.txt" datasketch
 fi
 cd "$REPO/backend"
