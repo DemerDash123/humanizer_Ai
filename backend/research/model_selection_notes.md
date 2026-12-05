@@ -1,6 +1,6 @@
 # Model selection and architecture decisions (TextLens 2.0)
 
-This document records what was considered for the detector and the Humanizer, what was measured, and why the shipped models were chosen. **Every table below is generated** by `backend/research/make_model_selection.py` from the result files in `backend/research/results/`; nothing in them was typed by hand.
+This document records what was considered for the detector and the Humanizer, what was measured, and why the shipped models were chosen. **Every table below is generated** by `backend/research/make_model_selection.py` from the result files in `backend/research/results/`. The work ran in two Colab sessions: the first session's result files were lost when Colab reset its VM overnight, so its rows come from the summaries it printed (`results/colab_log_2026-12-04.md`); TextLens 1.0 was scored again in the second session and came out identical, so the two sessions are comparable.
 
 ## Constraints
 
@@ -25,10 +25,29 @@ This document records what was considered for the detector and the Humanizer, wh
 
 ## What the measurements showed
 
-1. **TextLens 1.0 is blind to 2026 chatbots** (see the 2026-chatbot column). Off-the-shelf detectors catch far more older AI text, but they also miss most 2026-chatbot answers in this set, and several flag many non-native or student essays.
-2. **Fine-tuning a small model on TextLens's own training split plus AI answers from the 2026 chatbots** (training questions only) fixed the 2026 blind spot. To see how this copes with a chatbot it has never seen, one run held GPT-5.6 and Grok 4.6 out of training completely; the per-generator table shows how often those two were still caught.
-3. **The first fine-tune flagged many human CS224N abstracts** (short machine-learning project abstracts by students). In the training data, fluent ML/NLP abstracts were mostly AI-written, so the topic itself had become a cue. The shipped recipe adds 8,000 **human** ML abstracts from arXiv (2020 or earlier, before chatbots; CC0), deduplicated against every evaluation set, and the checkpoint is chosen with a penalty on false positives for held-out human abstracts.
-4. The neural score is not used alone: a logistic stacker fit on validation data combines it with the classic n-gram, stylometric and language-model components, and the length-dependent thresholds keep the 1% false-positive budget on validation human text (EVALUATION.md §0 and §8).
+1. **TextLens 1.0 is blind to 2026 chatbots**: it caught 0% of their answers in the test set (and 15% of the Claude probe texts).
+   The off-the-shelf detectors catch far more older AI text but also miss most 2026-chatbot answers (2–22%), and two of
+   them flag about a quarter of the non-native (TOEFL) essays.
+2. **Fine-tuning Fakespot's RoBERTa on TextLens's training split plus answers from seven 2026 chatbots** (training
+   questions only) closed the blind spot: about 99% of the 2026 test answers caught. To estimate how this copes with a
+   chatbot it has never seen, one run held GPT-5.6 and Grok 4.6 out of training entirely: it still caught 78% and 98% of them.
+3. **The first fine-tune flagged 45% of human CS224N abstracts** (students' machine-learning project abstracts): in the
+   training data fluent ML abstracts were mostly AI-written, so the topic had become a cue. Adding 8,000 **human** ML
+   abstracts from arXiv (2020 or earlier, CC0, deduplicated against every evaluation set) fixed that (0.7%), but that
+   run's early checkpoint then flagged 24% of human college essays.
+4. **Validation split by kind of writing showed the pattern behind it**: the fine-tunes flag human *essays* far more
+   often than other human writing (5–8% of essay spans at the threshold that lets 1% of all human spans through), and
+   essays are also TextLens 1.0's weakest human set (3.0% of test essays flagged, the highest of its human test sets). Three more recipes were trained side by side to find out what helps:
+   up-weighting the 2026 answers less (2x instead of 3x), not at all (1x), and giving human essays 3x weight. Keeping
+   the last checkpoint at 2x was best (essays 5.7% on validation, against 7.4% for 1x and 6.7% with the essay weight),
+   and it is the shipped model (`ft3_all`). On its own, at the same 1% threshold, it flags 3.4% of human CS224N abstracts
+   (TextLens 1.0: 11.7%), 10.0% of human college essays (1.0: 0%) and 1.2% of TOEFL essays (same as 1.0), and catches
+   99% of the 2026 test answers.
+5. **The thresholds now cap false alarms per kind of writing.** A logistic stacker fit on validation data combines the
+   neural score with the classic n-gram, stylometric and language-model components. Its *likely AI* threshold keeps
+   the overall 1% false-positive budget on validation human text **and** is raised where needed so that no kind of human
+   writing in validation (essays, news, abstracts, learner English, …) has more than 3% of its spans flagged. This costs
+   some recall; EVALUATION.md §8 shows the rates with and without the cap, and §5 the whole pipeline on the college essays.
 
 ## Humanizer
 
