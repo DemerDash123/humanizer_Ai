@@ -601,14 +601,48 @@ def humanize_passage(body: PassageIn, u: User = Depends(current_user)):
 
 
 # ------------------------------------------------------------------ settings / dashboard / privacy
+class ProviderChoiceIn(BaseModel):
+    mode: str = Field(pattern="^(offline|claude)$")
+    claude_model: str = "claude-opus-5-5"
+    api_key: str | None = Field(default=None, max_length=300)
+    clear_key: bool = False
+
+
+@router.put("/settings/provider")
+def provider_choose(body: ProviderChoiceIn, u: User = Depends(current_user)):
+    """Desktop single-user mode only: choose offline (Ollama) or Claude; the key is stored encrypted."""
+    from .humanizer.providers import CLAUDE_MODELS, load_choice, save_choice
+    if not settings.single_user:
+        raise HTTPException(403, "On a server, the humanizer is configured by the administrator in .env.")
+    if body.claude_model not in CLAUDE_MODELS:
+        raise HTTPException(400, "Unknown Claude model.")
+    cfg = load_choice()
+    cfg.update(mode=body.mode, claude_model=body.claude_model)
+    if body.clear_key:
+        cfg.pop("api_key", None)
+    elif body.api_key:
+        k = body.api_key.strip()
+        if not k.startswith("sk-ant-") or len(k) < 30 or any(c.isspace() for c in k):
+            raise HTTPException(400, "That does not look like an Anthropic API key (it starts with sk-ant-).")
+        cfg["api_key"] = k
+    if body.mode == "claude" and not (cfg.get("api_key") or settings.humanizer_api_key):
+        raise HTTPException(400, "Paste your Anthropic API key to use Claude.")
+    save_choice(cfg)
+    return provider_status(u)
+
+
 @router.get("/settings/provider")
 def provider_status(u: User = Depends(current_user)):
-    from .humanizer.providers import get_provider
+    from .humanizer.providers import CLAUDE_MODELS, get_provider, load_choice
     p = get_provider()
     info = p.info()
     ok, msg = p.health() if info.configured else (False, "not configured")
+    choice = load_choice() if settings.single_user else {}
     return dict(provider=info.name, model=info.model, base_url=info.base_url, local=info.local,
-                configured=info.configured, reachable=ok, status=msg)
+                configured=info.configured, reachable=ok, status=msg,
+                can_choose=settings.single_user, mode=choice.get("mode", "offline"),
+                claude_model=choice.get("claude_model", "claude-opus-5-5"), has_key=bool(choice.get("api_key")),
+                claude_models=CLAUDE_MODELS)
 
 
 @router.get("/stats")

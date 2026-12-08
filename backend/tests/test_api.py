@@ -372,3 +372,32 @@ def test_single_user_mode_opens_without_sign_in(client, monkeypatch):
 
 def test_single_user_mode_off_by_default(client):
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_desktop_humanizer_choice_stores_key_encrypted(client, monkeypatch):
+    from app.config import settings
+    from app.humanizer import providers
+    monkeypatch.setattr(settings, "single_user", True)
+    monkeypatch.setattr(providers.AnthropicProvider, "health", lambda self: (True, "reachable"))
+    me = client.get("/api/auth/me").json()
+    h = {"X-CSRF-Token": me["csrf"]}
+    try:
+        assert client.put("/api/settings/provider", json={"mode": "claude"}, headers=h).status_code == 400
+        assert client.put("/api/settings/provider", json={"mode": "claude", "api_key": "not-a-key"}, headers=h).status_code == 400
+        key = "sk-ant-api03-" + "x" * 40
+        r = client.put("/api/settings/provider", json={"mode": "claude", "claude_model": "claude-haiku-5-5", "api_key": key}, headers=h)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["provider"] == "anthropic" and body["model"] == "claude-haiku-5-5" and body["has_key"] is True
+        assert key not in r.text and key not in client.get("/api/settings/provider").text
+        stored = (settings.data_dir / "storage" / "system" / "settings" / "humanizer.json").read_bytes()
+        assert key.encode() not in stored                      # encrypted at rest
+        r = client.put("/api/settings/provider", json={"mode": "offline"}, headers=h)
+        assert r.json()["provider"] != "anthropic" and r.json()["has_key"] is True   # key kept for later
+    finally:
+        providers.save_choice({})
+        providers.set_provider(None)
+
+
+def test_humanizer_choice_refused_on_server(client, user):
+    assert client.put("/api/settings/provider", json={"mode": "offline"}).status_code == 403

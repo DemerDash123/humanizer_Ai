@@ -5,7 +5,8 @@ Providers
                                   (Ollama, LM Studio, vLLM, llama.cpp server, OpenAI, Groq, ...)
   * openai                     - OpenAI's API (openai_compatible with the default base URL)
   * anthropic                  - official Anthropic Python SDK
-Credentials come only from environment/.env; they are never logged or returned by the API.
+Credentials come from environment/.env, or (desktop single-user mode only) from the in-app Settings page,
+where the key is stored encrypted at rest. They are never logged or returned by the API.
 """
 from __future__ import annotations
 
@@ -130,12 +131,29 @@ class AnthropicProvider(Provider):
             raise ProviderError(f"Anthropic returned an error (HTTP {e.status_code}).")
         except anthropic.APIConnectionError:
             raise ProviderError("Could not connect to the Anthropic API.")
+        if resp.stop_reason == "max_tokens":
+            raise ProviderError("The rewrite was cut off. Try a shorter passage.")
         if resp.stop_reason == "refusal":
             raise ProviderError("The model declined to rewrite this passage.")
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
         if not text.strip():
             raise ProviderError("The language model returned an empty response.")
         return text
+
+
+    def health(self):
+        import anthropic
+        try:
+            self._client.models.retrieve(self.model)       # free call: checks key, network and model id
+            return True, "reachable"
+        except anthropic.AuthenticationError:
+            return False, "API key rejected"
+        except anthropic.NotFoundError:
+            return False, "model not found"
+        except anthropic.APIConnectionError:
+            return False, "no internet connection"
+        except anthropic.APIStatusError as e:
+            return False, f"HTTP {e.status_code}"
 
 
 class DisabledProvider(Provider):
@@ -153,8 +171,35 @@ class DisabledProvider(Provider):
 
 _provider: Provider | None = None
 
+# ---------------------------------------------------------------- in-app choice (desktop mode)
+CLAUDE_MODELS = {"claude-opus-5-5": "Claude Opus 5.5 (best quality)",
+                 "claude-sonnet-5-5": "Claude Sonnet 5.5 (balanced)",
+                 "claude-haiku-5-5": "Claude Haiku 5.5 (cheapest, fastest)"}
+_CFG = ("system", "settings", "humanizer.json")
+
+
+def load_choice() -> dict:
+    from .. import storage
+    try:
+        return storage.get_json(*_CFG) or {}
+    except Exception:
+        return {}
+
+
+def save_choice(cfg: dict):
+    from .. import storage
+    storage.put_json(*_CFG, cfg)
+    set_provider(None)
+
 
 def build_provider() -> Provider:
+    if settings.single_user:
+        c = load_choice()
+        if c.get("mode") == "claude":
+            key = c.get("api_key") or settings.humanizer_api_key
+            if not key:
+                return DisabledProvider()
+            return AnthropicProvider(c.get("claude_model") or "claude-opus-5-5", key)
     p = settings.humanizer_provider.lower()
     if p == "ollama":
         return OpenAICompatibleProvider("ollama", settings.humanizer_base_url or "http://localhost:11434/v1",
