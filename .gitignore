@@ -11,3 +11,6 @@ frontend/playwright-report/
 *.tsbuildinfo
 .venv
 node_modules
+backend/research/neural/
+backend/research/data
+backend/research/results/evaluation_collect_only.json

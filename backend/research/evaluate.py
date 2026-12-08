@@ -18,10 +18,12 @@ from app.detection.engine import Block, analyze_blocks, get_model
 from app.detection.text_utils import sentences, word_count
 from app.services.extraction import blocks_from_plain
 
+import os
 OUT = Path(__file__).resolve().parent / "results"
+OUT_NAME = os.environ.get("EVAL_OUT", "evaluation.json")   # evaluation_neural.json for the transformer run
 OUT.mkdir(exist_ok=True)
 rng = random.Random(42)
-LI = Path("/home/user/weixin-liang/chatgpt-detector-bias/Data_and_Results")
+LI = Path(os.environ.get("DATA_ROOT", "/home/user")) / "weixin-liang/chatgpt-detector-bias/Data_and_Results"
 
 
 def to_blocks(text):
@@ -46,7 +48,14 @@ def binary_metrics(y, s, thr):
     return dict(n=len(y), accuracy=round((tp + tn) / max(1, len(y)), 4), precision=round(prec, 4), recall=round(rec, 4),
                 f1=round(2 * prec * rec / max(1e-9, prec + rec), 4), fpr=round(fp / max(1, fp + tn), 4),
                 fnr=round(fn / max(1, fn + tp), 4), tp=tp, fp=fp, tn=tn, fn=fn,
-                auc=round(float(roc_auc_score(y, s)), 4) if len(set(y)) == 2 else None)
+                auc=round(float(roc_auc_score(y, s)), 4) if len(set(y)) == 2 else None,
+                tpr_at_1pct_fpr=_tpr_at(y, s, 0.01) if len(set(y)) == 2 else None)
+
+
+def _tpr_at(y, s, fpr_max):
+    from sklearn.metrics import roc_curve
+    fpr, tpr, _ = roc_curve(y, s)
+    return round(float(tpr[fpr <= fpr_max].max()), 4)
 
 
 def verdict_metrics(y, verdicts):
@@ -187,7 +196,14 @@ abl["ngram_LM_llr_mean_only (perplexity-style)"] = round(float(roc_auc_score(yy,
 abl["word_class_LM_llr_mean_only (syntactic)"] = round(float(roc_auc_score(yy, comp["llr"][:, 8])), 4)
 abl["human_LM_perplexity_only"] = round(float(roc_auc_score(yy, -comp["llr"][:, 5])), 4)
 p, _ = model.predict_proba(T, comp)
-abl["ensemble (shipped)"] = round(float(roc_auc_score(yy, p)), 4)
+abl["ensemble (classical)"] = round(float(roc_auc_score(yy, p)), 4)
+from app.detection.neural import get_neural
+_sc, _cb = get_neural()
+if _sc is not None:
+    nl = _sc.logits(T)
+    if np.isfinite(nl).all():
+        abl["desklib transformer only"] = round(float(roc_auc_score(yy, nl)), 4)
+        abl["ensemble + desklib (combined)"] = round(float(roc_auc_score(yy, _cb.combine(p, nl, [word_count(t) for t in T]))), 4)
 results["ablation_test_doc_auc"] = abl
 print("ablation", abl)
 
@@ -272,5 +288,7 @@ print("mixed", results["mixed_documents"])
 # pure documents: sentence-level false-flag rate in fully human test docs
 results["meta"] = dict(model_version=model.meta.get("version"), thresholds=model.meta.get("thresholds"),
                        val_ablation=model.meta.get("ablation_val_auc"), seconds=round(time.time() - t0))
-json.dump(results, open(OUT / "evaluation.json", "w"), indent=1)
+_sc, _cb = get_neural()
+results["meta"]["neural"] = None if _cb is None or _cb.thresholds is None else dict(model="desklib/ai-text-detector-v1.01", combiner=_cb.spec)
+json.dump(results, open(OUT / OUT_NAME, "w"), indent=1)
 print("saved", f"{time.time()-t0:.0f}s")

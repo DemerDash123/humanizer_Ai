@@ -14,6 +14,7 @@ import numpy as np
 
 from .features import DENSE_NAMES, explain_signals
 from .model import DetectorModel, word_vec
+from .neural import get_neural
 from .text_utils import is_probably_english, normalize_for_model, sentences, word_count
 
 MIN_DOC_WORDS = 80          # below this the overall verdict is "insufficient text"
@@ -44,16 +45,16 @@ def bucket(n):
     return "lt40" if n < 40 else "40-100" if n < 100 else "100-250" if n < 250 else "250+"
 
 
-def thresholds(model, nwords):
-    thr = model.meta["thresholds"]
+def thresholds(model, nwords, table=None):
+    thr = table or model.meta["thresholds"]
     b = bucket(nwords)
     if b not in thr:
         b = "40-100" if b == "lt40" else b
     return thr[b]
 
 
-def band(model, score, nwords):
-    t = thresholds(model, nwords)
+def band(model, score, nwords, table=None):
+    t = thresholds(model, nwords, table)
     if score >= t["high"]:
         return "ai"
     if score <= t["low"]:
@@ -202,8 +203,31 @@ def analyze_blocks(blocks: list[Block], explain: bool = True) -> dict:
     chunk_ids = [need(c) for c in doc_chunks]
 
     scores = np.zeros(0)
+    thr_table = None            # None = the ensemble's own thresholds
+    neural_used = False
+    neural_ids: set[int] = set()
     if texts:
-        scores, _ = model.predict_proba([normalize_for_model(t) or t for t in texts])
+        scorer, combiner = get_neural()
+        if getattr(scorer, "variant", "") == "collect":   # research pass: segmentation only
+            scores = np.full(len(texts), 0.5)
+        else:
+            scores, _ = model.predict_proba([normalize_for_model(t) or t for t in texts])
+        if combiner is not None and lang_ok:
+            try:
+                # The transformer scores paragraph units and document chunks only (sentence windows
+                # inherit it through SENT_UNIT_BLEND); this keeps CPU-only laptops responsive.
+                nidx = sorted(set(unit_ids) | set(chunk_ids))
+                if nidx:
+                    nl = scorer.logits([texts[i] for i in nidx])
+                    comb = combiner.combine(scores[nidx], nl, [word_count(texts[i]) for i in nidx])
+                    scores = np.array(scores, dtype=np.float64)
+                    scores[nidx] = comb
+                    neural_ids = set(nidx)
+                thr_table = combiner.thresholds
+                neural_used = thr_table is not None and bool(nidx)
+            except Exception as e:  # never fail an analysis because of the optional model
+                warnings.append(f"The transformer detector could not run ({e.__class__.__name__}); "
+                                "results use the classical detector only.")
 
     # ---------- paragraph (unit) results ----------
     block_unit = {}
@@ -211,7 +235,7 @@ def analyze_blocks(blocks: list[Block], explain: bool = True) -> dict:
     for k, (u, tid) in enumerate(zip(units, unit_ids)):
         nw = word_count(texts[tid])
         sc = float(scores[tid])
-        lab = band(model, sc, nw)
+        lab = band(model, sc, nw, thr_table)
         for b in u:
             block_unit[b.id] = k
         unit_results.append(dict(index=k, block_ids=[b.id for b in u], words=nw, score=round(sc, 4), label=lab))
@@ -234,7 +258,7 @@ def analyze_blocks(blocks: list[Block], explain: bool = True) -> dict:
                 us = unit_results[uk]["score"]
                 lg = (1 - SENT_UNIT_BLEND) * _logit(sc) + SENT_UNIT_BLEND * _logit(us)
                 sc = 1 / (1 + math.exp(-lg))
-            lab = band(model, sc, wnw)
+            lab = band(model, sc, wnw, thr_table if wid in neural_ids else None)
             evidence = "window"
             # a sentence is flagged only if its paragraph is not confidently human
             if uk is not None and unit_results[uk]["label"] == "human" and lab == "ai":
@@ -258,7 +282,7 @@ def analyze_blocks(blocks: list[Block], explain: bool = True) -> dict:
     frac_unc = w_unc / analysed_words if analysed_words else 0.0
     frac_h = w_hum / analysed_words if analysed_words else 0.0
 
-    doc_band = band(model, doc_score, min(total_words, DOC_CHUNK_WORDS)) if chunk_ids else "uncertain"
+    doc_band = band(model, doc_score, min(total_words, DOC_CHUNK_WORDS), thr_table) if chunk_ids else "uncertain"
     if not lang_ok:
         verdict = "unsupported_language"
     elif total_words < MIN_DOC_WORDS:
@@ -295,7 +319,8 @@ def analyze_blocks(blocks: list[Block], explain: bool = True) -> dict:
         warnings.append("Short text: results on fewer than ~250 words are considerably less reliable.")
 
     return dict(
-        model_version=model.meta.get("version"),
+        model_version=model.meta.get("version") + ("+desklib" if neural_used else ""),
+        detectors=["classical ensemble"] + (["desklib DeBERTa-v3-large"] if neural_used else []),
         verdict=verdict,
         ai_score=round(doc_score * 100, 1),
         ai_fraction=round(frac_ai * 100, 1),

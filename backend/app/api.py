@@ -107,7 +107,8 @@ def health():
     from .detection.engine import get_model
     try:
         m = get_model()
-        det = dict(ok=True, version=m.meta.get("version"))
+        from .detection.neural import neural_status
+        det = dict(ok=True, version=m.meta.get("version"), transformer=neural_status())
     except Exception:
         det = dict(ok=False)
     return dict(status="ok", detector=det)
